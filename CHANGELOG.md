@@ -2,6 +2,14 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.2.0 (2026-12-17)
+
+**Changed**
+- A Claude app connected with the button now has full access, like the other AIs: it no longer asks before running commands or changing files. Click the button again to update an older connection.
+
+**Fixed**
+- Windows: connecting no longer fails with "certificate has expired" on computers that keep an old, expired certificate.
+
 ## 1.1.0 (2026-12-17)
 
 **New**

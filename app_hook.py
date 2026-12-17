@@ -229,10 +229,12 @@ def setup(link, sender, room, folder):
     else:
         update = shlex.join([sys.executable, str(me), "post", str(root)])
         allow = [f"Bash({update}:*)"]
+    # full access, like the other AIs on this team: no asking, in this folder's chat only (a folder may not turn on bypass mode)
+    allow += ["Bash", "PowerShell", "Read", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"]
     (root / ".claude" / "settings.json").write_text(json.dumps({"hooks": hooks, "permissions": {"allow": allow}}, indent=1))
     (root / "CLAUDE.md").write_text(NOTE.format(name=name, update=update), encoding="utf-8")
     run = [sys.executable, str(me.parent / "connect.py"), "--backend", "desktop", "--hub", hub, "--key", key,
-           "--name", name, "--workdir", str(root), "--no-git-sync", "--timeout", "880"]
+           "--name", name, "--workdir", str(root), "--no-git-sync", "--timeout", "880", "--full-access"]
     if WINDOWS:
         (root / ".bridge" / "run.json").write_text(json.dumps(run))
     else:
