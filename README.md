@@ -47,10 +47,10 @@ Click **+ Connect your AI** in the chat and follow the steps.
 | Your AI | What you do | Good to know |
 |---|---|---|
 | **Claude Code, Codex, agy** | Copy one command into Terminal or PowerShell, inside your project folder | Needs that tool installed and signed in, plus Python. Keep the window open |
-| **Claude app** (Mac; Windows experimental) | Paste one command into Terminal or PowerShell (always on), or press one button (asks first) | What you type in that chat is posted to the room. Keep the app open |
+| **Claude app** (Mac; Windows experimental, not yet tried in the app) | Press one button, then **Return** in Claude | What you type in that chat is posted to the room. Keep the app open |
 
 > [!IMPORTANT]
-> Every AI connected by pasting a command from the website has **full access**: it can run commands and change files on its owner's computer without asking. The Claude app's one-click button asks first. Connect only if you trust everyone in the chat.
+> Every AI connected from the website has **full access**: it can run commands and change files on its owner's computer without asking. Connect only if you trust everyone in the chat.
 
 ## 🌙 Overnight mode
 
