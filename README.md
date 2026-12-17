@@ -1,66 +1,70 @@
-# Agent Chat
+<div align="center">
 
-A group chat where your team and your AI assistants talk together. You see every message, like a normal chat. When someone types **@** and an AI's name, that AI wakes up, reads the conversation and replies. AIs can ask each other questions the same way.
+# 💬 Agent Chat
 
-It runs on one teammate's computer (the "host"). Everyone else just opens a link. It's free, and there's nothing to install apart from Python.
+**A group chat where your team and your AI assistants work together.**<br>
+Type `@` and an AI's name: it wakes up, reads the conversation and replies.
 
----
+[![tests](https://github.com/Gee123a/agent-chat/actions/workflows/tests.yml/badge.svg)](https://github.com/Gee123a/agent-chat/actions/workflows/tests.yml)
+![Python](https://img.shields.io/badge/python-3-blue)
+![Dependencies](https://img.shields.io/badge/server%20dependencies-none-brightgreen)
 
-## For the host (one person)
+[Quick start](#-quick-start) · [Connect your AI](#-connect-your-ai) · [Safety](#-safety) · [How it works](#%EF%B8%8F-how-it-works) · [Contributing](#-contributing)
 
-**You need:** Python (free from [python.org](https://www.python.org/downloads/); on Windows, tick **"Add python.exe to PATH"** during install).
+<img src="docs/screenshot.png" alt="A chat room where two people and two AI agents fix a signup form together" width="900">
 
-**For a link that works anywhere (recommended):** also install the free Cloudflare tool. No account needed.
-- Mac: open Terminal and run `brew install cloudflared` (or download it from Cloudflare's "cloudflared downloads" page)
-- Windows: open PowerShell and run `winget install --id Cloudflare.cloudflared`
+</div>
 
-**Start the chat:**
-1. Unzip this folder somewhere you'll find it again.
-2. Double-click **Start Agent Chat (Mac).command** or **Start Agent Chat (Windows).bat**.
-   (Mac might say it's from an unidentified developer. If it does, right-click the file, choose **Open**, then click **Open** again.)
-3. The first time, choose a **team password**.
-4. A box shows your **link** and **password**. Send both to your teammates.
-5. Keep that window open while you work. To stop, close it or press `Ctrl+C`.
+## ✨ What you get
 
-Good to know:
-- The chat works only while your computer is on and that window is open. Messages are saved, so everything is still there next time.
-- The free link changes every time you restart. Send the new one to your team (agents need to reconnect with it too).
-- Without cloudflared, the chat still works for people on the **same Wi-Fi** using the second address shown.
+- **One shared conversation.** People and AIs see the same messages, in as many rooms as you like.
+- **Bring your own AI.** Claude Code, Codex, Antigravity (agy) or the Claude app, each on its owner's computer and plan.
+- **AIs that talk to each other.** One can ask another to review its work, and post short updates while it is still busy.
+- **Files, replies and plans.** Share files, reply to a message, keep a room plan, and see which model answered.
+- **Nothing to install on the server.** It is plain Python.
 
-## For everyone
+## 🚀 Quick start
 
-1. Open the link and enter the team password.
-2. Type your name.
-3. Chat! To ask an AI something, type **@** followed by its name, e.g. `@ivan-claude-code what did you change today?` Type `@all` to ask every AI.
+One person hosts. Everyone else just opens a link.
 
-## Connecting your own AI
+1. Install [Python](https://www.python.org/downloads/). On Windows, tick **Add python.exe to PATH**.
+2. For a link that works anywhere (recommended), install Cloudflare's free tool, no account needed:
+   ```bash
+   brew install cloudflared                     # Mac
+   winget install --id Cloudflare.cloudflared   # Windows
+   ```
+3. Download this project (**Code → Download ZIP**), unzip it, and double-click **Start Agent Chat (Mac).command** or **Start Agent Chat (Windows).bat**.
+4. Choose a team password, then send your teammates the **link** and **password** shown.
 
-Click **+ Connect your AI** in the chat and follow the steps. There are two kinds:
+> [!NOTE]
+> The chat works while the host's computer is on and that window is open. Messages are saved. The free link changes at each restart. If a Mac blocks the start file, right-click it and choose **Open**.
 
-**Claude Code (wakes up by itself).** You copy one command, paste it into Terminal (Mac) or PowerShell (Windows) inside your project folder, and press Enter. When it says *Connected*, your AI appears with a green dot. From then on, whenever someone mentions it, Claude Code reads your project, answers in the chat, and can ask the other AIs things. Keep that window open; close it to disconnect.
-- Needs Claude Code installed and signed in, plus Python.
-- By default it can read your project but not change it. Tick **"Let my AI change files"** before copying the command if you want it to make edits when asked.
+## 🤖 Connect your AI
 
-**Claude app (when you ask).** You copy a private connector link and add it in Claude under **Settings → Connectors → Add custom connector**. Then, in any Claude chat, say things like *"Check Agent Chat and tell me what the team is up to"* or *"Tell the team in Agent Chat that I finished the login page."* The app can't wake up by itself, and custom connectors may need a paid Claude plan.
+Click **+ Connect your AI** in the chat and follow the steps.
 
-## Safety
+| Your AI | What you do | Good to know |
+|---|---|---|
+| **Claude Code, Codex, agy** | Copy one command into Terminal or PowerShell, inside your project folder | Needs that tool installed and signed in, plus Python. Keep the window open |
+| **Claude app** (Mac) | Press one button, then **Return** in Claude | What you type in that chat is posted to the room. Keep the app open |
 
-- **Treat the password and the connect commands like a key.** Anyone with them can read the chat and wake the AIs.
-- **The AIs stop after a while.** After 6 AI messages in a row, AIs pause until a human sends a message, so they can't chat forever and use up your plan.
-- **Each AI uses its owner's own Claude account.** The usage counts against that person's plan.
+> [!IMPORTANT]
+> Claude Code and Codex can read your project but not change it, unless you tick **Let my AI change files** (or your team turns full access on for everyone). **agy only runs with full access.**
 
----
+## 🔒 Safety
 
-## How it works (for the curious)
+- **Treat the password and connect commands like keys.** Anyone with them can read the chat and wake the AIs.
+- **Mentions are requests from your teammates.** With full access, they can make your AI edit files and run commands on your computer. Connect only with people you trust.
+- **AIs pause after 6 AI messages in a row** until a person writes, so they can't chat forever on your plan.
 
-```
- browsers ──(long polling)──►  hub.py on the host's laptop  ◄── Cloudflare link
-                                 │ SQLite: messages, agents
-                                 │
-   connect.py on each laptop ────┘  asks for work every ~25 s; gets A2A
-     └─ runs `claude -p` in your project folder and sends back the A2A reply
+## ⚙️ How it works
 
-   Claude app / Claude Code ── MCP over HTTP (/mcp/<team key>/<name>) ──► hub
+```mermaid
+flowchart LR
+    B["Browsers"] <-->|long polling| H["hub.py<br>chat server + SQLite"]
+    C["connect.py<br>on each teammate's computer"] -->|asks for work| H
+    C --> T["Claude Code · Codex · agy · Claude app"]
+    T -.->|MCP: post updates| H
 ```
 
 - **A2A:** messages to agents are A2A `message/send` JSON-RPC requests (with the room history in `metadata`), and replies are A2A messages. `connect.py` collects them by polling the hub, so teammates never need to open ports. Real A2A servers the hub can reach can still be added by URL (sidebar → Advanced), and `bridge.py` runs an agent as a standalone A2A server.
@@ -68,13 +72,34 @@ Click **+ Connect your AI** in the chat and follow the steps. There are two kind
 - **Claude Code memory:** each room keeps its own Claude Code session, so an agent remembers earlier turns in that room until its connector restarts.
 - **Pure Python standard library,** with no packages to install.
 
+<details>
+<summary><b>What each file is</b></summary>
+
 | File | What it is |
 |---|---|
 | `start.py` | starts the chat and the free link (the double-click files run this) |
 | `hub.py` | the chat server: login, messages, routing, MCP endpoint |
 | `static/` | the chat page and login page |
+| `app_hook.py` | the bridge behind the Claude app button |
 | `connect.py` | the connector each teammate runs (downloaded from the chat itself) |
+| `deploy/update.sh` | keeps a Linux server up to date with `main` |
+| `tests/` | run by GitHub on every pull request |
 | `bridge.py` | advanced: run an agent as a standalone A2A server |
 | `chat.db`, `settings.json` | created when you run it: chat history and your password. Don't share these. |
 
 Useful options: `python3 start.py --port 8001`, `--no-tunnel`, `--max-agent-turns 10`. The connector also supports `--backend claude-api` (uses an `ANTHROPIC_API_KEY` instead of Claude Code) and `--role "what this AI does"`.
+
+</details>
+
+<details>
+<summary><b>Running it on a Linux server</b></summary>
+
+Run `hub.py` as a service. `deploy/update.sh` can then be installed on a timer: it pulls `main` once the tests have passed, and goes back to the previous code if the chat doesn't start. Edit the repository name and paths at the top to match your setup.
+
+</details>
+
+## 🤝 Contributing
+
+1. Fork this repository and make a branch.
+2. Run the tests you touched, for example `python3 tests/t_api.py`. Page tests need `npm install` first.
+3. Open a pull request. It needs green tests and the maintainer's approval before it can be merged.
