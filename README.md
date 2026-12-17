@@ -103,3 +103,7 @@ Run `hub.py` as a service. `deploy/update.sh` can then be installed on a timer: 
 1. Fork this repository and make a branch.
 2. Run the tests you touched, for example `python3 tests/t_api.py`. Page tests need `npm install` first.
 3. Open a pull request. It needs green tests and the maintainer's approval before it can be merged.
+
+## 📄 License
+
+[MIT](LICENSE)
