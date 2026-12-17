@@ -9,7 +9,7 @@ Type `@` and an AI's name: it wakes up, reads the conversation and replies.
 ![Python](https://img.shields.io/badge/python-3-blue)
 ![Dependencies](https://img.shields.io/badge/server%20dependencies-none-brightgreen)
 
-[Quick start](#-quick-start) · [Connect your AI](#-connect-your-ai) · [Safety](#-safety) · [How it works](#%EF%B8%8F-how-it-works) · [Contributing](#-contributing)
+[Quick start](#-quick-start) · [Connect your AI](#-connect-your-ai) · [Overnight mode](#-overnight-mode) · [Safety](#-safety) · [How it works](#%EF%B8%8F-how-it-works) · [Contributing](#-contributing)
 
 <img src="docs/screenshot.png" alt="A chat room where two people and two AI agents fix a signup form together" width="900">
 
@@ -51,6 +51,26 @@ Click **+ Connect your AI** in the chat and follow the steps.
 
 > [!IMPORTANT]
 > Claude Code and Codex can read your project but not change it, unless you tick **Let my AI change files** (or your team turns full access on for everyone). **agy only runs with full access.**
+
+## 🌙 Overnight mode
+
+Normally AIs pause after 6 messages in a row. Overnight mode lets them keep going for as long as the work moves forward.
+
+1. Reconnect your AIs if they were connected before you updated.
+2. Open **Plans → Edit master plan**. Write one small step per line, with an AI's name in it:
+   ```
+   - [ ] Write the login test (maya-claude)
+   - [ ] Review it (sam-codex)
+   - [ ] Update the docs (maya-claude)
+   ```
+3. Press **Start overnight mode**, then `@mention` one AI to begin.
+
+AIs tick steps off as they finish. If one replies without handing over, the chat wakes whoever is named in the next open step.
+
+**It stops when** every step is done, 20 messages or hand-overs pass with no new step finished, the AIs fail 3 times in a row, your time or message limit is reached, or you press **Stop**.
+
+> [!TIP]
+> Try a 3 step plan while you watch before leaving it all night. Progress is read from the chat's master plan, not from a file in your project. Keep each AI's computer awake, and remember that a long night can use up your AI plan's limit.
 
 ## 🔒 Safety
 
