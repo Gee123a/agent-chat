@@ -37,7 +37,7 @@ def req(m,p,b=None):
     except Exception: return r.status,dd
 procs=[]
 try:
-    procs.append(subprocess.Popen(["python3","hub.py","--port",str(PORT),"--db",f"{T}/z.db","--password",PW],cwd=SVC,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)); time.sleep(2)
+    procs.append(subprocess.Popen(["python3","hub.py","--host","127.0.0.1","--port",str(PORT),"--db",f"{T}/z.db","--password",PW],cwd=SVC,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)); time.sleep(2)
     procs.append(subprocess.Popen(["python3","connect.py","--hub",f"http://127.0.0.1:{PORT}","--key",KEY,"--name","t-claude","--claude-bin",f"{FIX}/fake/claude","--full-access","--no-git-sync","--workdir",f"{T}/zt"],cwd=SVC,stdout=subprocess.DEVNULL,stderr=subprocess.STDOUT,env=dict(os.environ,HOME=f"{T}/zt")))
     for _ in range(40):
         if any(a["online"] for a in req("GET","/api/agents")[1]): break

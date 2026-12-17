@@ -1,8 +1,8 @@
 import os, tempfile
 FIX = os.path.dirname(os.path.abspath(__file__)); SVC = os.path.dirname(FIX)  # stand-in tools and fixtures; the code under test
 T = tempfile.mkdtemp(prefix="actest-"); os.makedirs(T + "/probe"); os.makedirs(T + "/work")  # everything a test writes
-import hashlib, http.client, json, os, shutil, subprocess, sys, time, re
-PORT = 8853
+import hashlib, socket, http.client, json, os, shutil, subprocess, sys, time, re
+PORT = 8857
 PW = "pw"; KEY = hashlib.sha256(("agent-chat|" + PW).encode()).hexdigest()[:32]
 ok = fail = 0; procs = []
 def check(n, c, extra=""):
@@ -36,7 +36,12 @@ try:
     for f in ("c.db",):
         if os.path.exists(f"{T}/{f}"): os.remove(f"{T}/{f}")
     sh(["python3", "hub.py", "--host", "127.0.0.1", "--port", str(PORT), "--db", f"{T}/c.db", "--password", PW], "hubc.log")
-    time.sleep(2)
+    for _ in range(60):
+        time.sleep(1)
+        try:
+            socket.create_connection(("127.0.0.1", PORT), timeout=2).close(); break
+        except OSError as e: last = e
+    else: raise SystemExit(f"hub never answered ({last}); exit code {procs[0].poll()}; log:\n" + open(f"{T}/hubc.log").read())
     env = dict(os.environ, HOME=f"{T}/home")
     sh(["python3", "connect.py", "--hub", f"http://127.0.0.1:{PORT}", "--key", KEY, "--name", "t-claude", "--claude-bin", f"{FIX}/fake/claude",
         "--workdir", f"{T}/work", "--full-access", "--no-git-sync"], "cc.log", env)
