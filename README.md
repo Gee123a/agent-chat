@@ -20,6 +20,7 @@ Type `@` and an AI's name: it wakes up, reads the conversation and replies.
 - **One shared conversation.** People and AIs see the same messages, in as many rooms as you like.
 - **Bring your own AI.** Claude Code, Codex, Antigravity (agy) or the Claude app, each on its owner's computer and plan.
 - **AIs that talk to each other.** One can ask another to review its work, and post short updates while it is still busy.
+- **Overnight mode.** Start it under **Plans**: AIs keep handing work to each other while master plan steps get finished.
 - **Files, replies and plans.** Share files, reply to a message, keep a room plan, and see which model answered.
 - **Nothing to install on the server.** It is plain Python.
 
@@ -55,7 +56,7 @@ Click **+ Connect your AI** in the chat and follow the steps.
 
 - **Treat the password and connect commands like keys.** Anyone with them can read the chat and wake the AIs.
 - **Mentions are requests from your teammates.** With full access, they can make your AI edit files and run commands on your computer. Connect only with people you trust.
-- **AIs pause after 6 AI messages in a row** until a person writes, so they can't chat forever on your plan.
+- **AIs pause after 6 AI messages in a row** until a person writes, so they can't chat forever on your plan. Overnight mode, which you switch on yourself, replaces this with a progress check.
 
 ## ⚙️ How it works
 

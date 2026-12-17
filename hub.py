@@ -162,6 +162,9 @@ def render_plan(p, now=None):
     return "\n".join(lines)
 
 
+OVERNIGHT_STALL = 20  # overnight: stop after this many AI messages in a row with no new master plan step done
+
+
 class Hub:
     def __init__(self, db_path, max_agent_turns, password):
         self.db_path = db_path
@@ -205,10 +208,13 @@ class Hub:
                     stalled INTEGER NOT NULL DEFAULT 0, pinged REAL NOT NULL DEFAULT 0,
                     PRIMARY KEY(room, scope));
                 """)
+            self.night_lock = threading.Lock()  # one overnight hand-over at a time
             self.team_repos = {}  # room -> that room's project repo
             for k, v in self.db.execute("SELECT key, value FROM settings WHERE key LIKE 'team_repo%'").fetchall():
                 if v:
                     self.team_repos.setdefault(k.split(":", 1)[1] if ":" in k else "general", v)
+            self.overnight = {k.split(":", 1)[1]: json.loads(v) for k, v in
+                              self.db.execute("SELECT key, value FROM settings WHERE key LIKE 'overnight:%'").fetchall()}
             try:  # client message id: lets a retried send be recognised instead of posted twice
                 self.db.execute("ALTER TABLE messages ADD COLUMN cid TEXT")
             except sqlite3.OperationalError:
@@ -302,6 +308,111 @@ class Hub:
         for is_master, parsed in extract_plans(text):
             self.save_plan(room, "master" if is_master else sender, "master" if is_master else sender, parsed, sender)
 
+    # ---------------------------------------------------------- overnight mode
+    # AIs may keep waking each other past the usual limit for as long as the master plan keeps moving.
+    def _store_overnight(self, room, state):
+        with self.lock:
+            if state:
+                self.overnight[room] = state
+                self.db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (f"overnight:{room}", json.dumps(state)))
+            else:
+                self.overnight.pop(room, None)
+                self.db.execute("DELETE FROM settings WHERE key=?", (f"overnight:{room}",))
+            self.db.commit()
+        self.broadcast(room, {"type": "overnight", "state": self.overnight_view(room)})
+
+    def overnight_view(self, room):
+        state = self.overnight.get(room)
+        on = bool(state and state["until"] > time.time())
+        return {"on": on, "until": state["until"] if on else 0, "max": state["max"] if on else 0,
+                "stall": OVERNIGHT_STALL, "now": time.time()}
+
+    def master_progress(self, room):
+        """(steps done, steps in all) of the room's master plan."""
+        master = next((p for p in self.plans_in(room) if p["scope"] == "master"), None)
+        return (master["done"], master["total"]) if master else (0, 0)
+
+    def last_id(self, room):
+        with self.lock:
+            return self.db.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE room=?", (room,)).fetchone()[0]
+
+    def set_overnight(self, room, hours, max_messages, by):
+        if hours <= 0:
+            if room in self.overnight:
+                self.end_overnight(room, f"{by} stopped it")
+            return
+        done, total = self.master_progress(room)
+        if done >= total:
+            raise ValueError("Overnight mode needs a master plan with steps still to do. Add one first.")
+        now, last = time.time(), self.last_id(room)
+        self._store_overnight(room, {"until": now + min(hours, 24) * 3600, "max": max(0, max_messages),
+                                     "since": last, "mark": last, "best": done})
+        self.add_message(room, "hub", "system",
+                         f"{by} turned on overnight mode for {min(hours, 24):g} hours. AIs keep going while master plan steps "
+                         f"are being finished ({done}/{total} done). Now @mention an AI to start.")
+
+    def end_overnight(self, room, why):
+        self._store_overnight(room, None)
+        self.add_message(room, "hub", "system", f"Overnight mode ended: {why}. The usual message limit applies again.")
+
+    def overnight_stop_reason(self, room):
+        state = self.overnight.get(room)
+        if not state:  # stopped a moment ago
+            return ""
+        with self.lock:
+            count = "SELECT COUNT(*) FROM messages WHERE room=? AND kind='agent' AND id>?"
+            human = self.db.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE room=? AND kind='human'", (room,)).fetchone()[0]
+            quiet = self.db.execute(count, (room, max(state["mark"], human))).fetchone()[0]
+            sent = self.db.execute(count, (room, state["since"])).fetchone()[0]
+        if state["until"] <= time.time():
+            return "the time is up"
+        if state["max"] and sent >= state["max"]:
+            return f"the AIs sent {sent} messages, the maximum you set"
+        if quiet >= OVERNIGHT_STALL:
+            return f"{quiet} AI messages without a new step being finished"
+        return ""
+
+    def overnight_progress(self, room, by):
+        """Called when the master plan is saved: a newly finished step is what keeps the night going."""
+        state = self.overnight.get(room)
+        if not state:
+            return
+        done, total = self.master_progress(room)
+        if total and done >= total:
+            self.end_overnight(room, "every step in the master plan is done")
+        elif done > state["best"] or not self.agent(by):  # a person's edit sets a new starting point
+            self._store_overnight(room, {**state, "best": done, "mark": self.last_id(room), "nudges": 0})
+
+    def overnight_continue(self, room, last, failed=False):
+        """An AI finished without handing over to anyone: wake whoever has the next open step, so the night goes on."""
+        with self.night_lock:
+            state = self.overnight.get(room)
+            if not state:
+                return
+            state["fails"] = state.get("fails", 0) + 1 if failed else 0
+            if self.thinking_in(room):  # someone is still working; their finish brings us back here
+                return
+            why = self.overnight_stop_reason(room)
+            if not why and state["fails"] >= 3:
+                why = "the AIs failed to answer 3 times in a row"
+            if not why and state.get("nudges", 0) >= OVERNIGHT_STALL:
+                why = f"{OVERNIGHT_STALL} hand-overs without a new step being finished"
+            if why:
+                return self.end_overnight(room, why)
+            master = next((p for p in self.plans_in(room) if p["scope"] == "master"), None)
+            step = next((i["text"] for i in (master["items"] if master else []) if i["state"] == "todo"), None)
+            if not step:  # what is left is being worked on or blocked
+                return
+            here = [a for a in self.agents() if (a["mode"] == "a2a" or a["name"] in self.online) and self.is_member(room, a["name"])]
+            agent = (next((a for a in here if re.search(rf"(?<![\w-]){re.escape(a['name'])}(?![\w-])", step, re.I)), None)
+                     or next((a for a in here if a["name"] == last), None))
+            if not agent:
+                return self.end_overnight(room, f"nobody is online to take the next step ({step})")
+            self._store_overnight(room, {**state, "nudges": state.get("nudges", 0) + 1})
+            msg = self.add_message(room, "hub", "system", f"Overnight: @{agent['name']}, continue with the next open step: {step}")
+            self.set_thinking(room, agent["name"], True)
+        threading.Thread(target=self.deliver, args=(agent, msg), daemon=True).start()
+
     def save_plan(self, room, scope, owner, parsed, by):
         now = time.time()
         with self.lock:
@@ -314,6 +425,8 @@ class Hub:
         self.touch(room, by, now)
         view = self.plan_view(row)
         self.broadcast(room, {"type": "plan", "plan": view})
+        if scope == "master":
+            self.overnight_progress(room, by)
         return view
 
     def delete_plan(self, room, scope):
@@ -321,6 +434,8 @@ class Hub:
             self.db.execute("DELETE FROM plans WHERE room=? AND scope=?", (room, scope))
             self.db.commit()
         self.broadcast(room, {"type": "plan", "plan": {"scope": scope, "deleted": True}})
+        if scope == "master" and room in self.overnight:
+            self.end_overnight(room, "the master plan was cleared")
 
     def plan_rows(self, room):
         with self.lock:
@@ -751,9 +866,13 @@ class Hub:
                                  "“Add or remove AIs in this room” in the side panel.")
         if not targets:
             return
-        if msg["kind"] == "agent" and self.agent_streak(msg["room"]) >= self.max_agent_turns:
+        if msg["kind"] == "agent" and room in self.overnight:
+            why = self.overnight_stop_reason(room)
+            if why:
+                return self.end_overnight(room, why)
+        elif msg["kind"] == "agent" and self.agent_streak(msg["room"]) >= self.max_agent_turns:
             last = self.messages(msg["room"], limit=3)
-            if any(m["kind"] == "system" and m["text"].startswith("Agents paused") for m in last):
+            if any(m["kind"] == "system" and m["text"].startswith(("Agents paused", "Overnight mode ended")) for m in last):
                 return  # already told the room
             self.add_message(
                 msg["room"], "hub", "system",
@@ -761,7 +880,10 @@ class Hub:
                 "don't chat forever. Send any message to let them continue.")
             return
         for a in targets:
+            if a["mode"] == "a2a" or a["name"] in self.online:
+                self.set_thinking(room, a["name"], True)  # counts as busy before its thread gets going
             threading.Thread(target=self.deliver, args=(a, msg), daemon=True).start()
+        return True
 
     def a2a_request(self, msg, agent_name=None):
         room = msg["room"]
@@ -778,6 +900,7 @@ class Hub:
                              "history": history,
                              "agentsInRoom": [a["name"] for a in self.agents() if self.is_member(room, a["name"])],
                              "teamRepo": self.team_repos.get(room, ""),
+                             "overnight": self.overnight_view(room)["on"],
                              "replyTo": ({"sender": msg["quote"]["sender"], "text": msg["quote"]["text"]}
                                          if msg.get("quote") else None),
                              "attachments": [{k: a[k] for k in ("id", "name", "size", "type")} for a in msg.get("attachments") or [] if not a.get("gone")],
@@ -825,7 +948,8 @@ class Hub:
             if msg["kind"] == "human":
                 self.add_message(room, "hub", "system",
                                  f"{name} is offline right now (its computer isn't connected).")
-            return
+            return self.overnight_continue(room, msg["sender"])
+        woke, failed = False, False
         self.set_thinking(room, name, True)
         self.set_delivery(mid, room, name, "queued")
         try:
@@ -846,14 +970,17 @@ class Hub:
                 model = clean_model(usage.get("model")) if isinstance(usage, dict) else None
                 reply = self.add_message(room, name, "agent", text, model=model)
                 self.set_delivery(mid, room, name, "replied")
-                self.route(reply)
+                woke = self.route(reply)
             else:
                 self.set_delivery(mid, room, name, "replied", "nothing to add")
         except Exception as e:
+            failed = True
             self.set_delivery(mid, room, name, "failed", str(e)[:160])
             self.add_message(room, "hub", "system", f"{name} couldn't answer: {e}")
         finally:
             self.set_thinking(room, name, False)
+        if not woke:
+            self.overnight_continue(room, name, failed)
 
     def send_to_connected(self, name, request, meta=None):
         task_id = str(uuid.uuid4())
@@ -1302,6 +1429,8 @@ def make_handler(hub):
                 self.send_json({"url": hub.team_repos.get(hub.norm_room(q.get("room")), "")})
             elif u.path == "/api/plans":
                 self.send_json({"plans": hub.plans_in(q.get("room", "general"))})
+            elif u.path == "/api/overnight":
+                self.send_json(hub.overnight_view(q.get("room", "general")))
             elif u.path == "/api/messages":
                 self.send_json(hub.messages(q.get("room", "general"),
                                             int(q.get("since", 0)), int(q.get("limit", 200))))
@@ -1385,6 +1514,14 @@ def make_handler(hub):
                     return self.send_json({"error": str(e)}, 400)
                 by = (data.get("sender") or "someone").strip()[:40]
                 self.send_json(hub.save_plan(room, "master", "master", parsed, by))
+            elif u.path == "/api/overnight":
+                room = re.sub(r"[^a-z0-9_\-]+", "-", (data.get("room") or "general").lower())[:40]
+                try:
+                    hub.set_overnight(room, float(data.get("hours") or 0), int(data.get("max") or 0),
+                                      (data.get("sender") or "someone").strip()[:40])
+                except (ValueError, TypeError, OverflowError) as e:
+                    return self.send_json({"error": str(e)}, 400)
+                self.send_json(hub.overnight_view(room))
             elif u.path == "/api/rooms/members":
                 try:
                     hub.set_member(data.get("room"), str(data.get("agent", "")), bool(data.get("member")))

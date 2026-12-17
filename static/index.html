@@ -304,6 +304,16 @@
     <h3>Plans</h3>
     <p class="lead">The master plan and each AI's own plan for this room. If an AI stops updating a step it is working on, it gets checked on.</p>
     <div id="plansBody"></div>
+    <div class="plan" id="nightBox">
+      <h4>🌙 Overnight mode</h4>
+      <div class="when" id="nightText"></div>
+      <div class="row" id="nightForm" style="margin-top:8px">
+        <label class="small">Hours <select class="field" id="nightHours"><option>4</option><option selected>8</option><option>12</option></select></label>
+        <label class="small">Most messages <input class="field" id="nightMax" type="number" min="0" inputmode="numeric" placeholder="no limit"></label>
+      </div>
+      <div class="small" id="nightErr" style="color:var(--accent)"></div>
+      <button class="btn" id="nightBtn" style="margin-top:8px;min-height:44px">Start overnight mode</button>
+    </div>
     <div class="row" style="margin-top:12px"><button class="btn ghost" id="editMaster">Edit master plan</button><button class="btn ghost" id="clearMaster">Clear master plan</button></div>
     <div id="masterEdit" hidden style="margin-top:10px">
       <textarea class="field" id="masterText" rows="8" placeholder="title: Ship the calculator&#10;- [ ] Write calc.py (ivan-claude-code)&#10;- [ ] Write the tests (ivan-agy)&#10;- [ ] Release"></textarea>
@@ -770,6 +780,7 @@ async function startPolling() {
         if (ev.type === "agents") { agents = ev.agents; drawAgents(); }
         if (ev.type === "repo" && (!ev.room || ev.room === room)) { teamRepo = ev.url; showRepo(); drawAgents(); }
         if (ev.type === "plan") upsertPlan(ev.plan);
+        if (ev.type === "overnight") showNight(ev.state);
         if (ev.type === "delivery") { (deliv[ev.msgId] ||= {})[ev.agent] = { state: ev.state, detail: ev.detail }; renderDeliv(ev.msgId); }
       }
       if (outbox.length) flush();
@@ -1032,7 +1043,7 @@ function upsertPlan(p) {
 }
 function renderPlans() {
   const stalled = plans.filter((p) => p.stalled).length;
-  $("openPlans").textContent = plans.length ? `Plans (${plans.length})${stalled ? ` · ⚠ ${stalled} quiet` : ""}` : "Plans";
+  $("openPlans").textContent = (plans.length ? `Plans (${plans.length})${stalled ? ` · ⚠ ${stalled} quiet` : ""}` : "Plans") + ($("openPlans").dataset.night ? " 🌙" : "");
   $("openPlans").classList.toggle("warn", stalled > 0);
   const body = $("plansBody"); body.innerHTML = "";
   if (!plans.length) {
@@ -1067,7 +1078,31 @@ function renderPlans() {
     card.appendChild(ul); body.appendChild(card);
   }
 }
-async function loadPlans() { setPlans((await (await api(`/api/plans?room=${encodeURIComponent(room)}`, undefined, 20000)).json()).plans); }
+async function loadPlans() {
+  setPlans((await (await api(`/api/plans?room=${encodeURIComponent(room)}`, undefined, 20000)).json()).plans);
+  showNight(await (await api(`/api/overnight?room=${encodeURIComponent(room)}`, undefined, 20000)).json());
+}
+let night = { on: false, stall: 20 };
+function showNight(state) {
+  night = state;
+  const until = new Date(Date.now() + (state.until - state.now) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  $("nightText").textContent = state.on
+    ? `On until ${until}. AIs keep going while master plan steps get finished, and stop after ${state.stall} messages without one${state.max ? `, or ${state.max} messages in all` : ""}.`
+    : `Lets AIs keep working past the usual message limit. They stop when the master plan is done, after ${state.stall} messages with no new step finished, or when the time is up. This can use a lot of your AI plans.`;
+  $("nightForm").hidden = state.on; $("nightErr").textContent = "";
+  $("nightBtn").textContent = state.on ? "Stop overnight mode" : "Start overnight mode";
+  $("openPlans").dataset.night = state.on ? "1" : "";
+  renderPlans();
+}
+$("nightBtn").onclick = () => busy($("nightBtn"), "Saving…", async () => {
+  try {
+    const r = await api("/api/overnight", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ room, sender: me || "someone", hours: night.on ? 0 : +$("nightHours").value, max: +$("nightMax").value || 0 }) }, 20000);
+    const j = await r.json();
+    if (!r.ok) { $("nightErr").textContent = j.error; return; }
+    setTimeout(() => showNight(j));  // after busy() has put the old button label back
+  } catch (e) { $("nightErr").textContent = "Couldn't save. Check your connection and try again."; }
+});
 const MARK = { todo: " ", doing: "~", done: "x", blocked: "!" };
 const fmtN = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n));
 const TOOL = { "claude-code": "Claude Code", agy: "Antigravity", codex: "Codex", "claude-api": "Claude API", echo: "Echo" };
