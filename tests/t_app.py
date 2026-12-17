@@ -37,8 +37,13 @@ try:
     procs.append(subprocess.Popen([sys.executable, f"{SVC}/hub.py", "--host", "127.0.0.1", "--port", str(PORT), "--db", f"{tmp}/h.db"], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, env=env))
     until(lambda: not subprocess.run(["curl", "-sf", HUB + "/api/info"], capture_output=True).returncode)
     r = subprocess.run([sys.executable, f"{SVC}/app_hook.py", "join", f"{HUB}/mcp/k/my-app", "--as", "Ivan", "--folder", root], capture_output=True, text=True, env=env)
-    check("join writes the folder", r.returncode == 0 and os.path.exists(f"{root}/start.command"), r.stderr)
-    check("the key files are private", os.stat(f"{d}/config.json").st_mode & 0o77 == 0 and os.stat(f"{root}/start.command").st_mode & 0o77 == 0)
+    starter = f"{d}/run.json" if os.name == "nt" else f"{root}/start.command"
+    check("join writes the folder", r.returncode == 0 and os.path.exists(starter), r.stderr)
+    if os.name != "nt":  # Windows keeps a user's folder private by itself
+        check("the key files are private", os.stat(f"{d}/config.json").st_mode & 0o77 == 0 and os.stat(starter).st_mode & 0o77 == 0)
+    h0 = json.load(open(f"{root}/.claude/settings.json"))["hooks"]["Interrupt"][0]["hooks"][0]
+    run = subprocess.run([h0["command"], *h0["args"]] if "args" in h0 else h0["command"], shell="args" not in h0, input="{}", capture_output=True, text=True, timeout=30)
+    check("a hook runs exactly as the app is told to run it", run.returncode == 0, run.stderr)
     check("setup rejects another kind of link", subprocess.run([sys.executable, f"{SVC}/app_hook.py", "setup", HUB, "--as", "x"], capture_output=True, env=env).returncode != 0)
     online = lambda: any(a["name"] == "my-app" and a["online"] for a in json.loads(urllib.request.urlopen(HUB + "/api/agents").read()))
     check("join starts the connector by itself", until(online))
@@ -78,7 +83,14 @@ try:
     cmd = shlex.split(allow[len("Bash("):-len(":*)")])
     subprocess.run(cmd + ["half way there"], check=True, timeout=30, capture_output=True)
     check("the app can post a mid-task update as itself", [m["kind"] for m in msgs() if m["text"] == "half way there"] == ["agent"])
-    check("the app's note says how", shlex.join(cmd) in open(f"{root}/CLAUDE.md").read())
+    command = allow[len("Bash("):-len(":*)")]
+    check("the app's note says how", command in open(f"{root}/CLAUDE.md", encoding="utf-8").read())
+    if os.name == "nt":  # without Git Bash, Claude types it into PowerShell
+        subprocess.run(["powershell", "-NoProfile", "-Command", command + " 'from powershell'"], check=True, timeout=60, capture_output=True)
+        check("the update command works in PowerShell", any(m["text"] == "from powershell" for m in msgs()))
+    hook("stop", last_assistant_message="")
+    hook("prompt", prompt="héllo ✓ 日本 🎉")
+    check("non-English text and emoji arrive unchanged", any(m["text"] == "héllo ✓ 日本 🎉" for m in msgs()), [m["text"] for m in msgs()][-2:])
     hook("prompt", prompt="/compact"); check("app commands are not posted", not any(m["text"] == "/compact" for m in msgs()))
     hook("stop", last_assistant_message="")
 
