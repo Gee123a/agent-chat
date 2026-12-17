@@ -86,7 +86,7 @@ size: easy
 - [x] done
 - [!] blocked
 ```
-Write ```plan master instead to change the shared master plan. Size is easy, normal or heavy; one step can end with (heavy).
+Write ```plan master instead to change the shared master plan. In it, end each step with the name of the agent who does it in brackets, and add (after 2) if it needs step 2 first. Size is easy, normal or heavy; one step can end with (heavy).
 Your own plan lists only YOUR steps, never another agent's. When you finish your last step, post your plan one final time with everything [x].
 The master plan belongs to everyone: whenever you finish a step that is listed in it, also post the master plan again (copy "Master plan right now" below, change only that step to [x]) so the room sees real progress.
 Keep it honest: mark a step [~] when you start it, [x] only when it is really done, [!] if you are stuck, and post the plan again whenever that changes.

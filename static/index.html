@@ -314,6 +314,12 @@
     <div class="plan" id="nightBox">
       <h4>🌙 Overnight mode</h4>
       <div class="when" id="nightText"></div>
+      <div id="draftForm" style="margin-top:8px">
+        <label class="small" for="draftGoal">No plan yet? Say what to build and an AI writes it.</label>
+        <textarea class="field" id="draftGoal" rows="2" placeholder="e.g. A login page with tests"></textarea>
+        <button class="btn ghost" id="draftBtn" style="margin-top:6px;min-height:44px">Ask an AI to plan it</button>
+        <div class="small" id="draftMsg" role="status"></div>
+      </div>
       <div class="row" id="nightForm" style="margin-top:8px">
         <label class="small">Hours <select class="field" id="nightHours"><option>4</option><option selected>8</option><option>12</option></select></label>
         <label class="small">Most messages <input class="field" id="nightMax" type="number" min="0" inputmode="numeric" placeholder="no limit"></label>
@@ -1105,11 +1111,30 @@ function showNight(state) {
   $("nightText").textContent = state.on
     ? `On until ${until}. The AIs work through the master plan, and a different AI checks each step${state.max ? `. At most ${state.max} messages` : ""}. Stop it to edit the plan.`
     : `The AIs work through the master plan by themselves. Each step must be pushed, then approved by a second AI. Needs two AIs online. They have the run of their computers while you're away, and can use a lot of your AI plans.`;
+  $("draftForm").hidden = state.on; $("draftMsg").textContent = "";
   $("nightForm").hidden = state.on; $("nightErr").textContent = "";
   $("nightBtn").textContent = state.on ? "Stop overnight mode" : "Start overnight mode";
   $("openPlans").dataset.night = state.on ? "1" : "";
   renderPlans();
 }
+// an ordinary chat message: the AI's ```plan master reply becomes the master plan by itself
+$("draftBtn").onclick = () => busy($("draftBtn"), "Asking…", async () => {
+  const say = (text) => { $("draftMsg").textContent = text; };
+  const goal = $("draftGoal").value.trim(), team = agents.filter((a) => a.online && inRoom(a));
+  if (!goal) return badField($("draftGoal"));
+  if (!team.length) return say("No AI is online in this room. Connect one first.");
+  const names = team.map((a) => a.name);
+  const text = `@${names[0]} plan this as the master plan for overnight work: ${goal}\n\nReply with a \`\`\`plan master block and don't start working yet. ` +
+    `Small steps (at most 50), each ending with who does it in brackets, one of: ${names.map((n) => `(${n})`).join(" ")}. ` +
+    "Add (after 2) when a step needs step 2 finished first. Write names without the @ sign.";
+  try {
+    const r = await api("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cid: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), room, sender: me || "someone", kind: "human", text }) }, 20000);
+    if (!r.ok) return say("Couldn't ask. Try again.");
+    $("draftGoal").value = "";
+    say(`Asked ${names[0]}. The plan appears above by itself; then press Start.${team.length < 2 ? " Connect a second AI too: each step needs another AI to check it." : ""}`);
+  } catch (e) { say("Couldn't ask. Check your connection and try again."); }
+});
 $("nightBtn").onclick = () => busy($("nightBtn"), "Saving…", async () => {
   try {
     const r = await api("/api/overnight", { method: "POST", headers: { "Content-Type": "application/json" },

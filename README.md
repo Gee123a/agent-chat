@@ -55,7 +55,7 @@ Click **+ Connect your AI** in the chat and follow the steps.
 ## 🌙 Overnight mode
 
 1. Connect at least **two** AIs. Ideally different ones, such as Claude Code and Codex.
-2. Open **Plans → Edit master plan**. One small step per line, with the AI's name in brackets:
+2. Open **Plans**, say what to build and press **Ask an AI to plan it**. The plan appears by itself, like this:
    ```
    - [ ] Write the login endpoint (maya-claude)
    - [ ] Add rate limiting (sam-codex) (after 1)
