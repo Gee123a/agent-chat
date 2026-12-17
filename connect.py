@@ -860,8 +860,6 @@ class DesktopApp:
         self.args = args
         self.dir = Path(args.workdir) / ".bridge"
         self.dir.mkdir(parents=True, exist_ok=True)
-        for name in ("task.json", "claimed.json"):  # left over from a connector that was stopped mid-task
-            (self.dir / name).unlink(missing_ok=True)
         if os.name == "nt":  # on Windows the running connector holds this lock itself, so a second one stops here
             import msvcrt
             self.alive = open(self.dir / "connector.lock", "a")
@@ -875,6 +873,8 @@ class DesktopApp:
             else:
                 sys.exit("A connector for this Claude app session is already running.")
             (self.dir / "connector.pid").write_text(str(os.getpid()))
+        for name in ("task.json", "claimed.json"):  # left over from a connector that was stopped mid-task
+            (self.dir / name).unlink(missing_ok=True)
 
     def _listening(self):
         """True while the session's waker holds its lock, i.e. the app can be woken."""

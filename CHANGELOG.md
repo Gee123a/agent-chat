@@ -7,7 +7,8 @@ Each change that people will notice gets a new version at the top. The number on
 **New**
 - **Ask an AI to plan it**: under Plans, type what to build and an AI writes the master plan. Then press Start.
 - **Remove a room**: only with the owner password, set on the server. A copy of the database is saved first.
-- **Connect my Claude app** now shows on Windows too. It has not been tried in the Windows Claude app yet.
+- **Connect my Claude app** now shows on Windows too. Experimental: it has not been tried in the Windows Claude app yet.
+- Windows: two connectors starting at once can no longer lose a mention that was waiting.
 
 **Fixed (overnight mode)**
 - A plan with steps that could never start is refused, and you are told which step.
