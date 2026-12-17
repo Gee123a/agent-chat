@@ -38,7 +38,7 @@ try:
     old = sqlite3.connect(db)  # the messages table as it was before the model column
     old.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, sender TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL, cid TEXT UNIQUE, reply_to INTEGER, attachments TEXT)")
     old.execute("INSERT INTO messages(room,sender,kind,text,ts,cid) VALUES('general','Wesley','human','from before the update',1,'old1')"); old.commit(); old.close()
-    h = hub(f"{SVC}/hub.py", db)
+    h = hub(f"{SVC}/hub.py", "--host", "127.0.0.1", db)
     m = get("/api/messages?room=general")[0]
     check("old database migrates and old messages have no model", m["text"] == "from before the update" and m["model"] is None, m)
     check("a repeated send (same cid) carries the model field", "model" in post("from before the update", cid="old1"))
@@ -71,7 +71,7 @@ try:
 
     # ---- live update and reload see the same thing
     live = get("/api/messages?room=general")
-    stop(h); h = hub(f"{SVC}/hub.py", db)
+    stop(h); h = hub(f"{SVC}/hub.py", "--host", "127.0.0.1", db)
     check("models survive a hub restart", [x["model"] for x in get("/api/messages?room=general")] == [x["model"] for x in live])
 
     # ---- the pieces on their own

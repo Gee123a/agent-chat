@@ -26,7 +26,7 @@ def start(args, log, env=None):
 try:
     db = f"{T}/api.db"
     if os.path.exists(db): os.remove(db)
-    start(["python3", "hub.py", "--port", str(PORT), "--db", db], "hub.log")
+    start(["python3", "hub.py", "--host", "127.0.0.1", "--port", str(PORT), "--db", db], "hub.log")
     for _ in range(40):
         try: get("/api/info"); break
         except Exception: time.sleep(.25)

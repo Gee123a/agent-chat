@@ -35,7 +35,7 @@ try:
     shutil.rmtree(f"{T}/home", ignore_errors=True); os.makedirs(f"{T}/home")
     for f in ("c.db",):
         if os.path.exists(f"{T}/{f}"): os.remove(f"{T}/{f}")
-    sh(["python3", "hub.py", "--port", str(PORT), "--db", f"{T}/c.db", "--password", PW], "hubc.log")
+    sh(["python3", "hub.py", "--host", "127.0.0.1", "--port", str(PORT), "--db", f"{T}/c.db", "--password", PW], "hubc.log")
     time.sleep(2)
     env = dict(os.environ, HOME=f"{T}/home")
     sh(["python3", "connect.py", "--hub", f"http://127.0.0.1:{PORT}", "--key", KEY, "--name", "t-claude", "--claude-bin", f"{FIX}/fake/claude",

@@ -17,7 +17,7 @@ def check(name, cond, extra=""):
 
 def hub(port, db, env_extra):
     env = dict(os.environ, **env_extra)
-    p = subprocess.Popen(["python3", "hub.py", "--port", str(port), "--db", db, "--password", PW], cwd=SVC, env=env,
+    p = subprocess.Popen(["python3", "hub.py", "--host", "127.0.0.1", "--port", str(port), "--db", db, "--password", PW], cwd=SVC, env=env,
                          stdout=open(f"{T}/hub{port}.log", "w"), stderr=subprocess.STDOUT)
     procs.append(p)
     for _ in range(40):
