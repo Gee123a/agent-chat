@@ -137,6 +137,10 @@ def build_prompt(name, role, text, meta, files=None):
         user += "Recent chat history:\n" + "\n".join(lines) + "\n\n"
     rt = meta.get("replyTo") or {}
     quote = f'(This message is a reply to {rt.get("sender", "someone")}, who wrote: "{str(rt.get("text", ""))[:300]}")\n' if rt else ""
+    if meta.get("overnight"):
+        user += ("(Overnight mode is on and nobody is watching. Work through the master plan. When you finish a step, post "
+                 "the master plan again with that step marked [x], then @mention the agent who has the next open step. "
+                 "If you are stuck, mark the step [!] and hand over a different one.)\n")
     user += files_section(files)
     user += f"New message from {meta.get('sender', 'someone')}:\n{quote}{text or '(no text, only the attached files)'}"
     return system, user
