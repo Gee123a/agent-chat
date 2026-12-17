@@ -12,10 +12,13 @@ def check(name, cond, extra=""):
 
 h, srv = hub.serve(PORT, "127.0.0.1", db=f"{tmp}/n.db")
 threading.Thread(target=srv.serve_forever, daemon=True).start()
-names = ["ana", "bo"]
-h.agents = lambda: [{"name": n, "mode": "connected", "card": {"description": n}} for n in names]
-h.agent = lambda n: {"name": n, "mode": "connected", "card": json.dumps({"description": n})} if n in names else None
-h.is_member = lambda room, n: True
+names = ["ana", "bo"]  # registered the way a connector registers them; `names` is which of them exist in a test
+for n in ("ana", "bo"): h.save_agent(n, "", {"name": n, "description": n}, "connected")
+def only(*who):
+    names[:] = who
+    for n in ("ana", "bo"):
+        if n in who: h.save_agent(n, "", {"name": n, "description": n}, "connected"); h.online[n] = {"seen": time.time() + 1e9}
+        else: h.online.pop(n, None)
 asked, brain = [], {}
 SHA = "abc1234"
 def good(name, task):
@@ -44,7 +47,7 @@ def settle():
         seen = len(asked)
 def start(room, steps, **brains):
     global ROOM
-    ROOM = room; asked.clear(); brain.clear(); brain.update(brains); h.online = {n: {"seen": time.time() + 1e9} for n in names}
+    ROOM = room; asked.clear(); brain.clear(); brain.update(brains); only(*names)
     h.save_plan(room, "master", "master", hub.parse_plan(steps), "Maya")
     h.set_overnight(room, 8, 0, "Maya"); settle()
 def states(): return [i["state"] for i in h.plans_in(ROOM)[0]["items"]]
@@ -60,12 +63,12 @@ check("two AIs finish a two step plan with no mentions at all", states() == ["do
 check("each step is checked by the other AI", who("Do step") == ["ana", "bo"] and who("Check ") == ["bo", "ana"], asked and [n for n, _ in asked])
 check("the night ends with a summary of who checked what", "nothing left" in said() and "checked by bo" in said() and "checked by ana" in said(), said())
 
-names[:] = ["ana"]
+only("ana")
 start("r2", "- [ ] write it (ana)")
 check("alone, an AI cannot approve itself: the step waits", states() == ["review"] and "second AI" in said() and h.overnight_view("r2")["on"], (states(), said()))
 h.post("r2", "bo", "agent", f"REVIEW 1 APPROVE {SHA} ran: everything"); settle()
 check("an approval posted into the chat is ignored", states() == ["review"])
-names[:] = ["ana", "bo"]; h.online["bo"] = {"seen": time.time() + 1e9}; h.night_tick("r2"); settle()
+only("ana", "bo"); h.night_tick("r2"); settle()
 check("it carries on when a second AI comes online", states() == ["done"], states())
 
 start("r3", TWO, ana=lambda n, t: "```plan master\n- [x] write it\n- [x] test it\n```\nall done!", bo=lambda n, t: "ok")
@@ -122,5 +125,14 @@ h.post("day", "Maya", "human", "@ana go"); settle()
 check("without overnight mode the usual limit of 6 still applies", len(asked) == 6, len(asked))
 h.add_message("day", "ana", "agent", "```plan master\n- [x] one\n```")
 check("and plan blocks still update the master plan by day", h.plans_in("day")[0]["done"] == 1)
+
+h.thinking.clear()
+helped = iter(["@bo which name should the function have?"])
+start("r16", "- [ ] write it (ana)", ana=lambda n, t: next(helped, None) or good(n, t) if "Do step" in t else good(n, t), bo=lambda n, t: good(n, t) if "Check " in t else "call it add")
+check("asking a teammate for help is answered, then the step carries on", states() == ["done"] and any("give your ideas only" in t for n, t in asked if n == "bo"), (states(), said()))
+h.thinking.clear()
+start("r17", TWO, ana=lambda n, t: good(n, t) + "\n@bo you can start step 2" if "Do step" in t else good(n, t))
+check("a reported result wakes nobody: no running ahead", [n for n, t in asked] == ["ana", "bo", "bo", "ana"], [n for n, t in asked])
+check("no overnight task crashed", "Traceback" not in said())
 
 print(f"\n{ok} passed, {fail} failed", flush=True); os._exit(1 if fail else 0)

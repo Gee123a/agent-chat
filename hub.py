@@ -470,7 +470,7 @@ class Hub:
 
     def agent_card(self, name):
         agent = self.agent(name)
-        return json.loads(agent["card"]) if agent else {}
+        return agent["card"] if agent else {}
 
     def _night_dispatch(self, room, state, kind, step, agent):
         n, name = step["n"], agent["name"]
@@ -491,7 +491,7 @@ class Hub:
                    "If you cannot fetch that commit, answer CHANGES and say so.")
         full = (f"Overnight mode: nobody is watching. {ask}\n{notes}{nudge}\n\nThe plan (the chat keeps it; do not post ```plan blocks):\n{board}\n"
                 "You may also write `NOTE <step>: ...` to remember something, or `ADD STEP: <text> (<owner>) because <why>`. "
-                "@mention a teammate if you need ideas or help.")
+                "@mention a teammate only to ask for ideas or help. Never tell anyone to start a step: the chat hands out all the work.")
         self._night_save(room, state)
         msg = self.add_message(room, "hub", "system", short)
         self.flight[room] = {"agent": name, "n": n, "kind": kind, "mid": msg["id"]}
@@ -503,7 +503,7 @@ class Hub:
         with self.night_lock:
             state, task = self.overnight.get(room), self.flight.get(room)
             if not state or not task or task["mid"] != mid:
-                return
+                return False
             self.flight.pop(room)
             name, n = task["agent"], task["n"]
             step = next(s for s in state["steps"] if s["n"] == n)
@@ -546,7 +546,8 @@ class Hub:
                             step.update(state="blocked", reason=f"sent back twice, last: {m.group(1)[:80]}")
                         verdict = True
             if not verdict:
-                step["asks"] += 1
+                asking = any(x.lower() != name.lower() and self.agent(x) for x in MENTION_RE.findall(text or ""))
+                step["asks"] += 0 if asking else 1  # asking a teammate for help is fine; talk is bounded by the quiet count
                 if task["kind"] == "work" and step["state"] == "doing":
                     step["state"] = "todo"
                 if step["asks"] >= 2:
@@ -554,6 +555,7 @@ class Hub:
             else:
                 step["asks"] = 0
             self._night_save(room, state)
+            return verdict
 
     def night_failed(self, room, mid, error):
         with self.night_lock:
@@ -1126,6 +1128,9 @@ class Hub:
             return
         self.set_thinking(room, name, True)
         self.set_delivery(mid, room, name, "queued")
+        if room in self.overnight and not msg.get("night") and msg.get("kind") == "agent":
+            msg = {**msg, "text": msg["text"] + "\n\n(Overnight mode: answer the question or give your ideas only. Do not start, "
+                                              "finish or hand over plan steps; the chat does that.)"}
         try:
             request = self.a2a_request(msg, name)
             if agent["mode"] == "connected":
@@ -1144,9 +1149,9 @@ class Hub:
                 model = clean_model(usage.get("model")) if isinstance(usage, dict) else None
                 reply = self.add_message(room, name, "agent", text, model=model)
                 self.set_delivery(mid, room, name, "replied")
-                if msg.get("night"):
-                    self.night_reply(room, msg["night"], text)
-                self.route(reply)
+                # a reported result wakes nobody: the chat hands out what comes next, so nobody runs ahead
+                if not (msg.get("night") and self.night_reply(room, msg["night"], text)):
+                    self.route(reply)
             else:
                 self.set_delivery(mid, room, name, "replied", "nothing to add")
                 if msg.get("night"):
