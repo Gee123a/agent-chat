@@ -22,7 +22,6 @@ jobs:
     runs-on: windows-latest
     env:
       CHROME: C:/Program Files/Google/Chrome/Application/chrome.exe
-      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - run: python tests/t_app.py

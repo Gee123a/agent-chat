@@ -23,7 +23,12 @@ const check = (n, c, x) => { c ? ok++ : bad++; console.log((c ? "PASS " : "FAIL 
   check("the old connector steps are folded away", !(await p.locator("#appUrl").isVisible()));
   await p.screenshot({ path: `${os.tmpdir()}/connect-button.png` });
   const cmd = ask.split("\n\n")[1];
-  execFileSync(cmd, { shell: win ? true : "/bin/zsh", env: { ...process.env, HOME: tmp, USERPROFILE: tmp, AGENT_CHAT_NO_OPEN: "1" }, timeout: 60000 });
+  const env = { ...process.env, HOME: tmp, USERPROFILE: tmp, AGENT_CHAT_NO_OPEN: "1" }, run = (file, args) => execFileSync(file, args, { env, timeout: 60000 });
+  if (win) {  // the two shells Claude uses on Windows: PowerShell, or Git Bash when it is installed
+    run("powershell", ["-NoProfile", "-Command", cmd.replace(/"/g, '\\"')]);
+    run("C:\\Program Files\\Git\\bin\\bash.exe", ["-c", cmd]);
+    check("the command runs in PowerShell and in Git Bash", true);
+  } else run("/bin/zsh", ["-c", cmd]);
   const cfg = JSON.parse(fs.readFileSync(`${tmp}/agent-chat-app/o-brien-ivan-claude/.bridge/config.json`));
   check("running the message's command sets everything up, apostrophe in the name included", cfg.sender === "O'Brien Ivan" && cfg.hub === BASE, cfg);
   let on = false; for (let i = 0; i < 40 && !on; i++) { await sleep(300); on = await p.evaluate(async () => (await (await fetch("/api/agents")).json()).some((a) => a.name === "o-brien-ivan-claude" && a.online)); }
