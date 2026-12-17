@@ -418,10 +418,12 @@ class Hub:
         """Give out the next piece of work if nobody is busy. Also run by a timer, so silence never lasts."""
         with self.night_lock:
             state = self.overnight.get(room)
-            if not state or self.thinking_in(room):
+            if not state:
                 return
-            if state["until"] <= time.time():
+            if state["until"] <= time.time():  # even if someone still looks busy
                 return self.end_overnight(room, "the time is up")
+            if self.thinking_in(room):
+                return
             quiet, sent = self.night_counts(room, state)
             if state["max"] and sent >= state["max"]:
                 return self.end_overnight(room, f"the AIs sent {sent} messages, the maximum you set")
@@ -1123,8 +1125,8 @@ class Hub:
             if msg["kind"] == "human":
                 self.add_message(room, "hub", "system",
                                  f"{name} is offline right now (its computer isn't connected).")
+            self.set_thinking(room, name, False)  # route() marked it busy before this thread started
             if msg.get("night"):
-                self.set_thinking(room, name, False)
                 self.night_failed(room, msg["night"], "it is offline")
             return
         self.set_thinking(room, name, True)

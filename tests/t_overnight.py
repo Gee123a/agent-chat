@@ -135,4 +135,8 @@ start("r17", TWO, ana=lambda n, t: good(n, t) + "\n@bo you can start step 2" if 
 check("a reported result wakes nobody: no running ahead", [n for n, t in asked] == ["ana", "bo", "bo", "ana"], [n for n, t in asked])
 check("no overnight task crashed", "Traceback" not in said())
 
+h.thinking.clear(); only("ana"); h.set_thinking("gone", "bo", True)
+h.deliver(h.agent("bo"), {"id": 1, "room": "gone", "sender": "ana", "kind": "agent", "text": "@bo hi"})
+check("an AI that drops offline is not left looking busy", h.thinking_in("gone") == [], h.thinking_in("gone"))
+
 print(f"\n{ok} passed, {fail} failed", flush=True); os._exit(1 if fail else 0)
