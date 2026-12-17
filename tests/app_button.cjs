@@ -25,7 +25,7 @@ const check = (n, c, x) => { c ? ok++ : bad++; console.log((c ? "PASS " : "FAIL 
   const cmd = ask.split("\n\n")[1];
   const env = { ...process.env, HOME: tmp, USERPROFILE: tmp, AGENT_CHAT_NO_OPEN: "1" }, run = (file, args) => execFileSync(file, args, { env, timeout: 60000 });
   if (win) {  // the two shells Claude uses on Windows: PowerShell, or Git Bash when it is installed
-    run("powershell", ["-NoProfile", "-Command", cmd.replace(/"/g, '\\"')]);
+    run("powershell", ["-NoProfile", "-EncodedCommand", Buffer.from(cmd + "; exit $LASTEXITCODE", "utf16le").toString("base64")]);  // the text exactly as written
     run("C:\\Program Files\\Git\\bin\\bash.exe", ["-c", cmd]);
     check("the command runs in PowerShell and in Git Bash", true);
   } else run("/bin/zsh", ["-c", cmd]);
