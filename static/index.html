@@ -1345,10 +1345,15 @@ function fillConnect(resetNames) {
   $("appUrl").textContent = appLink;
   // the button opens the Claude app with this message typed in; a web page cannot install anything by itself
   const sh = (s) => "'" + s.replace(/'/g, "'\\''") + "'";
-  const ask = "Please connect me to my team's Agent Chat. Run exactly this one command, then tell me the result:\n\n" +
-    `mkdir -p ~/.agent-chat/app && cd ~/.agent-chat/app && curl -fsSO ${origin}/connect.py && curl -fsSO ${origin}/app_hook.py && python3 app_hook.py join ${sh(appLink)} --as ${sh(me || "Me")}`;
-  $("appConnect").href = `claude://code/new?folder=${encodeURIComponent("/Users/Shared")}&q=${encodeURIComponent(ask)}`;
-  $("appOne").hidden = os !== "mac"; $("appOld").open = os !== "mac";
+  // Windows may run this in PowerShell or Git Bash, so it is one Python line. The name is written as escapes: no quoting to break
+  const py = (s) => Array.from(s, (c) => (/[A-Za-z0-9 _-]/.test(c) ? c : "\\U" + c.codePointAt(0).toString(16).padStart(8, "0"))).join("");
+  const win = os === "win";
+  const command = win
+    ? `python -c "import urllib.request as u,pathlib,subprocess,sys; d=pathlib.Path.home()/'.agent-chat'/'app'; d.mkdir(parents=True,exist_ok=True); [u.urlretrieve('${origin}/'+f, d/f) for f in ('connect.py','app_hook.py')]; sys.exit(subprocess.run([sys.executable, str(d/'app_hook.py'), 'join', '${appLink}', '--as', '${py(me || "Me")}']).returncode)"`
+    : `mkdir -p ~/.agent-chat/app && cd ~/.agent-chat/app && curl -fsSO ${origin}/connect.py && curl -fsSO ${origin}/app_hook.py && python3 app_hook.py join ${sh(appLink)} --as ${sh(me || "Me")}`;
+  const ask = "Please connect me to my team's Agent Chat. Run exactly this one command, then tell me the result:\n\n" + command +
+    (win ? "\n\nThis computer runs Windows. If `python` is not found, try `py` instead." : "");
+  $("appConnect").href = `claude://code/new?folder=${encodeURIComponent(win ? "C:\\Users\\Public" : "/Users/Shared")}&q=${encodeURIComponent(ask)}`;
 }
 $("openConnect").onclick = () => { setMenu(false); renderRoomPick(); fillConnect(); $("connect").classList.add("open"); };
 document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => b.closest(".overlay").classList.remove("open")));

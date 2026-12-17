@@ -862,13 +862,32 @@ class DesktopApp:
         self.dir.mkdir(parents=True, exist_ok=True)
         for name in ("task.json", "claimed.json"):  # left over from a connector that was stopped mid-task
             (self.dir / name).unlink(missing_ok=True)
+        if os.name == "nt":  # on Windows the running connector holds this lock itself, so a second one stops here
+            import msvcrt
+            self.alive = open(self.dir / "connector.lock", "a")
+            for _ in range(25):
+                try:
+                    self.alive.seek(0)
+                    msvcrt.locking(self.alive.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.2)
+            else:
+                sys.exit("A connector for this Claude app session is already running.")
 
     def _listening(self):
         """True while the session's waker holds its lock, i.e. the app can be woken."""
-        import fcntl  # Mac and Linux only, like the Claude app's hooks here
         with open(self.dir / "waker.lock", "a") as f:
             try:
-                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                if os.name == "nt":  # taken and given straight back; the waker retries if it lands on this moment
+                    import msvcrt
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except OSError:
                 return True
         return False
@@ -877,7 +896,7 @@ class DesktopApp:
         """A message typed in the app session is already being answered there: don't ask it twice."""
         new = user.rsplit("New message from ", 1)[-1].partition(":\n")[2].strip()
         try:
-            posted = [json.loads(x) for x in (self.dir / "posted.jsonl").read_text().splitlines()[-20:]]
+            posted = [json.loads(x) for x in (self.dir / "posted.jsonl").read_text(encoding="utf-8").splitlines()[-20:]]
             return any(time.time() - p["at"] < 120 and new.startswith(p["text"].strip()) for p in posted)
         except (OSError, ValueError, KeyError):
             return False
@@ -900,7 +919,7 @@ class DesktopApp:
         try:
             while time.time() < end:
                 if answer.exists():
-                    return answer.read_text()
+                    return answer.read_text(encoding="utf-8")
                 time.sleep(1)
             raise RuntimeError("the Claude app session didn't answer in time")
         finally:
