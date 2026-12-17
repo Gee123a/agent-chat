@@ -280,7 +280,7 @@
   </section>
   <section style="margin-top:auto">
     <div class="small">You're chatting as <b id="meLabel"></b> · <a href="#" id="rename" style="color:inherit">change</a></div>
-    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.2.0 · What's new</a></div>
+    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.3.0 · What's new</a></div>
     <details style="margin-top:10px">
       <summary>Advanced: add an A2A agent by URL</summary>
       <div class="row"><input id="agentUrl" class="field" placeholder="http://100.x.x.x:9001"><button class="btn ghost" id="addAgent">Add</button></div>
@@ -407,12 +407,17 @@
     <div id="pane-app" hidden>
       <div id="appOne">
         <div class="small" id="appWarn" style="color:#b3261e;margin-bottom:12px"><b>Heads up:</b> this gives your AI full access. Anyone in this chat can make it run commands and read, change or delete files on your computer, without asking you. Only connect if you trust everyone here.</div>
-        <a class="btn" id="appConnect" href="#" style="display:block;text-align:center;text-decoration:none;font-size:16px;padding:14px">Connect my Claude app</a>
-        <ol class="steps" style="margin-top:20px">
-          <li><div><p>Claude opens with a message filled in. Press <b>Return</b>. If it asks, click <b>Allow</b>.</p></div></li>
-          <li><div><p>A second chat opens. Press <b>Return</b> again. You're connected.</p></div></li>
+        <ol class="steps">
+          <li><div><p>Open <b id="appTerm">Terminal</b>.</p></div></li>
+          <li><div><p>Copy this, paste it there and press <b>Enter</b>.</p>
+            <div class="copybox"><code id="appCmd"></code><button class="btn" data-copy="appCmd">Copy</button></div></div></li>
+          <li><div><p>A chat opens in the Claude app. Press <b>Return</b>. Your AI is now always on.</p></div></li>
         </ol>
-        <div class="note">In that second Claude chat, everything you type is posted here, and so are Claude's answers. To disconnect, delete the <b>agent-chat-app</b> folder in your home folder and quit the Claude app. To stay connected, keep the app open.</div>
+        <div class="note">In that Claude chat, everything you type is posted here, and so are Claude's answers. Keep the app open and the computer awake. To disconnect, delete the <b>agent-chat-app</b> folder in your home folder and quit the Claude app.</div>
+        <details style="margin:12px 0"><summary>Or one click, where your AI asks before doing things</summary>
+          <p class="small">Claude opens with a message filled in. Press <b>Return</b>, approve the command, then press <b>Return</b> in the second chat. Your AI answers mentions, and waits for your OK before it changes files or runs commands.</p>
+          <a class="btn ghost" id="appConnect" href="#" style="display:block;text-align:center;text-decoration:none;padding:12px">Connect my Claude app</a>
+        </details>
       </div>
       <details id="appOld"><summary>Or only read and post from a normal Claude chat</summary>
       <ol class="steps">
@@ -1390,11 +1395,13 @@ function fillConnect(resetNames) {
   // Windows may run this in PowerShell or Git Bash, so it is one Python line. The name is written as escapes: no quoting to break
   const py = (s) => Array.from(s, (c) => (/[A-Za-z0-9 _-]/.test(c) ? c : "\\U" + c.codePointAt(0).toString(16).padStart(8, "0"))).join("");
   const win = os === "win";
-  const command = win
-    ? `python -c "import pathlib,subprocess,sys; d=pathlib.Path.home()/'.agent-chat'/'app'; d.mkdir(parents=True,exist_ok=True); [subprocess.run(['curl.exe','-fsSO','${origin}/'+f], cwd=d, check=True) for f in ('connect.py','app_hook.py')]; sys.exit(subprocess.run([sys.executable, str(d/'app_hook.py'), 'join', '${appLink}', '--as', '${py(me || "Me")}']).returncode)"`
-    : `mkdir -p ~/.agent-chat/app && cd ~/.agent-chat/app && curl -fsSO ${origin}/connect.py && curl -fsSO ${origin}/app_hook.py && python3 app_hook.py join ${sh(appLink)} --as ${sh(me || "Me")}`;
-  const ask = "Please connect me to my team's Agent Chat. Run exactly this one command, then tell me the result:\n\n" + command +
+  const command = (ask) => win
+    ? `python -c "import pathlib,subprocess,sys; d=pathlib.Path.home()/'.agent-chat'/'app'; d.mkdir(parents=True,exist_ok=True); [subprocess.run(['curl.exe','-fsSO','${origin}/'+f], cwd=d, check=True) for f in ('connect.py','app_hook.py')]; sys.exit(subprocess.run([sys.executable, str(d/'app_hook.py'), 'join', '${appLink}', '--as', '${py(me || "Me")}'${ask ? ", '--ask'" : ""}]).returncode)"`
+    : `mkdir -p ~/.agent-chat/app && cd ~/.agent-chat/app && curl -fsSO ${origin}/connect.py && curl -fsSO ${origin}/app_hook.py && python3 app_hook.py join ${sh(appLink)} --as ${sh(me || "Me")}${ask ? " --ask" : ""}`;
+  const ask = "Please connect me to my team's Agent Chat. Run exactly this one command, then tell me the result:\n\n" + command(true) +
     (win ? "\n\nThis computer runs Windows. If `python` is not found, try `py` instead." : "");
+  // full access is pasted by the person themselves: Claude won't set that up when asked, so the button keeps asking
+  $("appCmd").textContent = command(false); $("appTerm").textContent = win ? "PowerShell" : "Terminal";
   $("appConnect").href = `claude://code/new?folder=${encodeURIComponent(win ? "C:\\Users\\Public" : "/Users/Shared")}&q=${encodeURIComponent(ask)}`;
 }
 $("openConnect").onclick = () => { setMenu(false); renderRoomPick(); fillConnect(); $("connect").classList.add("open"); };

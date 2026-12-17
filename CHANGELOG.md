@@ -2,6 +2,12 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.3.0 (2026-12-17)
+
+**Changed**
+- Claude app: to connect with full access (always on), you now copy a command and paste it into Terminal or PowerShell yourself. Claude refused to set that up from the one-click button.
+- The one-click button still works, and your AI asks before changing files or running commands.
+
 ## 1.2.0 (2026-12-17)
 
 **Changed**
