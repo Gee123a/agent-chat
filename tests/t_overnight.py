@@ -123,4 +123,4 @@ check("without overnight mode the usual limit of 6 still applies", len(asked) ==
 h.add_message("day", "ana", "agent", "```plan master\n- [x] one\n```")
 check("and plan blocks still update the master plan by day", h.plans_in("day")[0]["done"] == 1)
 
-print(f"\n{ok} passed, {fail} failed"); os._exit(1 if fail else 0)
+print(f"\n{ok} passed, {fail} failed", flush=True); os._exit(1 if fail else 0)
