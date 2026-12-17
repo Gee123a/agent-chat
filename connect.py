@@ -32,8 +32,33 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+def windows_context():
+    """Windows' own certificates, minus the expired ones. Python loads those too, and one old copy (ISRG Root X2, September
+    2025) then makes a good server look expired: CERTIFICATE_VERIFY_FAILED. Certificates are still fully checked."""
+    good = []
+    for store in ("ROOT", "CA"):
+        for der, encoding, trust in ssl.enum_certificates(store):
+            if encoding != "x509_asn" or not (trust is True or ssl.Purpose.SERVER_AUTH.oid in trust):
+                continue
+            probe = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # the only stdlib way to read a certificate's end date
+            try:
+                probe.load_verify_locations(cadata=der)
+            except ssl.SSLError:
+                continue
+            if not any(ssl.cert_time_to_seconds(c["notAfter"]) < time.time() for c in probe.get_ca_certs()):
+                good.append(der)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # checks the certificate and the host name
+    ctx.load_verify_locations(cadata=b"".join(good))
+    return ctx
+
+
 def make_ssl_context():
     """Python installed from python.org on a Mac ships with no trusted certificates, which breaks every https link."""
+    if os.name == "nt":
+        try:
+            return windows_context()
+        except (ssl.SSLError, OSError, ValueError):
+            pass
     ctx = ssl.create_default_context()
     if ctx.cert_store_stats().get("x509_ca"):
         return ctx

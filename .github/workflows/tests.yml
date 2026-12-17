@@ -25,6 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python tests/t_app.py
+      - run: pip install cryptography  # only to make test certificates
+      - run: python tests/t_wincerts.py
       - run: npm install --no-audit --no-fund
       - run: node tests/app_button.cjs
   page:  # the web page, in a real browser

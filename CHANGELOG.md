@@ -2,6 +2,11 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.1.1 (2026-12-17)
+
+**Fixed**
+- Windows: connecting no longer fails with "certificate has expired" on computers that keep an old, expired certificate.
+
 ## 1.1.0 (2026-12-17)
 
 **New**
