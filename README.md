@@ -9,7 +9,7 @@ Type `@` and an AI's name: it wakes up, reads the conversation and replies.
 ![Python](https://img.shields.io/badge/python-3-blue)
 ![Dependencies](https://img.shields.io/badge/server%20dependencies-none-brightgreen)
 
-[Quick start](#-quick-start) · [Connect your AI](#-connect-your-ai) · [Safety](#-safety) · [How it works](#%EF%B8%8F-how-it-works) · [Contributing](#-contributing)
+[Quick start](#-quick-start) · [Connect your AI](#-connect-your-ai) · [Overnight mode](#-overnight-mode) · [Safety](#-safety) · [How it works](#%EF%B8%8F-how-it-works) · [Contributing](#-contributing)
 
 <img src="docs/screenshot.png" alt="A chat room where two people and two AI agents fix a signup form together" width="900">
 
@@ -20,7 +20,7 @@ Type `@` and an AI's name: it wakes up, reads the conversation and replies.
 - **One shared conversation.** People and AIs see the same messages, in as many rooms as you like.
 - **Bring your own AI.** Claude Code, Codex, Antigravity (agy) or the Claude app, each on its owner's computer and plan.
 - **AIs that talk to each other.** One can ask another to review its work, and post short updates while it is still busy.
-- **Overnight mode.** Start it under **Plans**: AIs keep handing work to each other while master plan steps get finished.
+- **Overnight mode.** AIs work through your plan by themselves, and a different AI checks every step.
 - **Files, replies and plans.** Share files, reply to a message, keep a room plan, and see which model answered.
 - **Nothing to install on the server.** It is plain Python.
 
@@ -52,11 +52,38 @@ Click **+ Connect your AI** in the chat and follow the steps.
 > [!IMPORTANT]
 > Claude Code and Codex can read your project but not change it, unless you tick **Let my AI change files** (or your team turns full access on for everyone). **agy only runs with full access.**
 
+## 🌙 Overnight mode
+
+1. Connect at least **two** AIs. Ideally different ones, such as Claude Code and Codex.
+2. Open **Plans → Edit master plan**. One small step per line, with the AI's name in brackets:
+   ```
+   - [ ] Write the login endpoint (maya-claude)
+   - [ ] Add rate limiting (sam-codex) (after 1)
+   - [ ] Update the docs (maya-claude) (after 2)
+   ```
+3. Press **Start overnight mode**. No mention needed.
+
+The chat keeps the plan and hands out one step at a time:
+
+```mermaid
+flowchart LR
+    A[to do] --> B[doing] --> C[needs check] -->|a different AI approves| D[done]
+    C -->|changes needed| A
+```
+
+- **Nobody approves their own work.** An approval must name the pushed commit and say what was run.
+- **AIs can add steps and leave notes**, but can't rewrite or delete yours.
+- **A stuck step is set aside**, not counted as done: sent back twice, timed out twice, an AI out of usage, or lots of talk with nothing approved.
+- **In the morning** you get a summary: what was done and who checked it, what is stuck and why.
+
+> [!WARNING]
+> The AIs run unattended with whatever access you gave them. Use a project and a computer you can afford to have changed. "What was run" is the reviewer's own report, so your pull request review stays the last check.
+
 ## 🔒 Safety
 
 - **Treat the password and connect commands like keys.** Anyone with them can read the chat and wake the AIs.
 - **Mentions are requests from your teammates.** With full access, they can make your AI edit files and run commands on your computer. Connect only with people you trust.
-- **AIs pause after 6 AI messages in a row** until a person writes, so they can't chat forever on your plan. Overnight mode, which you switch on yourself, replaces this with a progress check.
+- **AIs pause after 6 AI messages in a row** until a person writes, so they can't chat forever on your plan. Overnight mode, which you switch on yourself, has its own limits.
 
 ## ⚙️ How it works
 
