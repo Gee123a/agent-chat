@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+import sys, json
+sys.stdin.read()
+def out(o): print(json.dumps(o), flush=True)
+out({"type":"system","subtype":"init","session_id":"s-fake","model":"claude-haiku-5-5"})
+out({"type":"assistant","parent_tool_use_id":None,"message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"ok"}]}})
+out({"type":"assistant","parent_tool_use_id":"toolu_sub","message":{"model":"claude-haiku-5-5","content":[]}})
+out({"type":"assistant","parent_tool_use_id":None,"message":{"model":"<synthetic>","content":[]}})
+out({"type":"result","is_error":False,"result":"claude done","session_id":"s-fake","usage":{"input_tokens":2,"output_tokens":14},
+     "modelUsage":{"claude-haiku-5-5":{"outputTokens":3},"claude-sonnet-5-5":{"outputTokens":14}}})

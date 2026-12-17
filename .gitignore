@@ -13,3 +13,6 @@ Start Agent (*).command
 .claude/
 graphify-out/
 .bridge/
+node_modules/
+package-lock.json
+tests/fake/claude_prompt.txt

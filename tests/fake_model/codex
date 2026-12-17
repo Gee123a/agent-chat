@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+import json, os
+def out(o): print(json.dumps(o), flush=True)
+d = os.path.expanduser("~/.codex/sessions/2026/12/17"); os.makedirs(d, exist_ok=True)
+with open(f"{d}/rollout-2026-12-17T00-00-00-t-fake.jsonl", "a") as f:
+    f.write(json.dumps({"timestamp":"x","type":"turn_context","payload":{"model":"gpt-6.2-sol","effort":"high"}}) + "\n")
+out({"type":"thread.started","thread_id":"t-fake"})
+out({"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"codex done"}})
+out({"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}})

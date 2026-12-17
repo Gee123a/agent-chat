@@ -1,0 +1,28 @@
+name: tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  server:  # the same Python as the Linux server
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg zsh
+      - run: for t in api model files_hub zip; do python3 -B tests/t_$t.py || exit 1; done
+  mac:  # connector, Claude app bridge and the web page
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: command -v ffmpeg || brew install ffmpeg
+      - run: for t in app files_conn; do python3 -B tests/t_$t.py || exit 1; done
+      - run: npm install --no-audit --no-fund
+      - run: for t in app_button files history_model_wheel reply; do node tests/$t.cjs || exit 1; done
+  tests:  # the one check branch protection asks for
+    if: always()
+    needs: [server, mac]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.server.result }}" = success && test "${{ needs.mac.result }}" = success
