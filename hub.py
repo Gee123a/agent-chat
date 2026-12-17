@@ -388,6 +388,7 @@ class Hub:
             state = self.overnight.get(room)
             if not state:
                 return
+            self._night_save(room, state)  # the plan shows how every step really ended
             self._store_overnight(room, None)
             self.flight.pop(room, None)
             self._night_announce(room)
