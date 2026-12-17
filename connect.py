@@ -874,6 +874,7 @@ class DesktopApp:
                     time.sleep(0.2)
             else:
                 sys.exit("A connector for this Claude app session is already running.")
+            (self.dir / "connector.pid").write_text(str(os.getpid()))
 
     def _listening(self):
         """True while the session's waker holds its lock, i.e. the app can be woken."""

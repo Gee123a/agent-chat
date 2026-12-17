@@ -8,7 +8,7 @@ The other modes are run by the session's hooks: prompt (what you type goes to th
 back), wait (wakes the session when the group mentions it), interrupt. The connector (--backend desktop) talks to them
 through files in <folder>/.bridge.
 """
-import argparse, json, os, re, shlex, signal, subprocess, sys, time, urllib.parse, urllib.request
+import argparse, json, os, re, shlex, shutil, signal, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
@@ -75,12 +75,19 @@ def connector(root):
     else:  # no shell script: start it hidden. It takes the lock itself, so let go of ours first
         lock.close()
         run = load(root / ".bridge" / "run.json")
+        pid = root / ".bridge" / "connector.pid"
+        pid.unlink(missing_ok=True)
         flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
         try:  # outlive the command that started it
             p = subprocess.Popen(run, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, env=env, **io)
         except OSError:
             p = subprocess.Popen(run, creationflags=flags, env=env, **io)
+        for _ in range(50):  # the connector writes its pid once it holds the lock
+            if pid.exists() or p.poll() is not None:
+                break
+            time.sleep(0.1)
+        return
     (root / ".bridge" / "connector.pid").write_text(str(p.pid))
 
 
@@ -209,7 +216,7 @@ def setup(link, sender, room, folder):
              "Stop": [{"hooks": [cmd("stop"), cmd("wait", asyncRewake=True, timeout=86400)]}],
              "Interrupt": [{"hooks": [cmd("interrupt")]}]}
     if WINDOWS:  # typed by Claude into Git Bash or PowerShell: this form reads the same in both
-        update = f'python "{me.as_posix()}" post "{root.as_posix()}"'
+        update = f'{"python" if shutil.which("python") else "py"} "{me.as_posix()}" post "{root.as_posix()}"'
         allow = [f"Bash({update}:*)", f"PowerShell({update}:*)"]
     else:
         update = shlex.join([sys.executable, str(me), "post", str(root)])
