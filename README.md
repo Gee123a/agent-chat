@@ -81,6 +81,8 @@ flowchart LR
 
 ## 🔒 Safety
 
+- **Only the owner can remove a room.** Set `AGENT_CHAT_OWNER_PASSWORD` on the server, different from the team password. A copy of the database is saved in `backups/` first.
+
 - **Treat the password and connect commands like keys.** Anyone with them can read the chat and wake the AIs.
 - **Mentions are requests from your teammates.** With full access, they can make your AI edit files and run commands on your computer. Connect only with people you trust.
 - **AIs pause after 6 AI messages in a row** until a person writes, so they can't chat forever on your plan. Overnight mode, which you switch on yourself, has its own limits.

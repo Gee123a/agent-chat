@@ -260,6 +260,12 @@
     <h2>Rooms</h2>
     <div id="rooms" class="list"></div>
     <div class="row"><input id="newRoom" class="field" placeholder="new room name"><button class="btn ghost" id="addRoom">Add</button></div>
+    <details id="removeBox" style="margin-top:6px" hidden><summary class="small" id="removeTitle">Remove this room</summary>
+      <div class="small" style="margin:6px 0">Deletes its messages and plans for everyone. Only the owner can.</div>
+      <input id="ownerPass" class="field" type="password" placeholder="owner password" autocomplete="off" aria-label="Owner password">
+      <button class="btn ghost" id="removeRoom" style="margin-top:6px;min-height:44px">Delete room</button>
+      <div class="small" id="removeMsg" role="status" style="color:var(--accent)"></div>
+    </details>
   </section>
   <section>
     <h2>AI agents</h2>
@@ -779,6 +785,7 @@ async function startPolling() {
         if (ev.type === "message" && ev.message.room === room) addMessage(ev.message);
         if (ev.type === "typing") { ev.on ? typing.add(ev.agent) : typing.delete(ev.agent); showTyping(); }
         if (ev.type === "agents") { agents = ev.agents; drawAgents(); }
+        if (ev.type === "room_removed") { if (ev.room === room) { loadRoom("general"); return; } drawRooms(); }
         if (ev.type === "repo" && (!ev.room || ev.room === room)) { teamRepo = ev.url; showRepo(); drawAgents(); }
         if (ev.type === "plan") upsertPlan(ev.plan);
         if (ev.type === "overnight") showNight(ev.state);
@@ -802,6 +809,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) wake
 async function drawRooms() {
   const rooms = await (await api("/api/rooms")).json();
   if (!rooms.includes(room)) rooms.unshift(room);
+  $("removeBox").hidden = room === "general"; $("removeTitle").textContent = `Remove # ${room}`;
   knownRooms = rooms.slice();
   $("rooms").innerHTML = "";
   for (const r of rooms) {
@@ -810,6 +818,13 @@ async function drawRooms() {
     d.onclick = () => { setMenu(false); loadRoom(r); }; $("rooms").appendChild(d);
   }
 }
+$("removeRoom").onclick = () => busy($("removeRoom"), "Deleting…", async () => {
+  try {
+    const r = await api("/api/rooms/remove", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room, password: $("ownerPass").value }) }, 20000);
+    if (!r.ok) { $("removeMsg").textContent = (await r.json()).error; return badField($("ownerPass")); }
+    $("ownerPass").value = ""; $("removeMsg").textContent = ""; $("removeBox").open = false;
+  } catch (e) { $("removeMsg").textContent = "Couldn't delete. Check your connection and try again."; }
+});
 function inRoom(a) { return !a.rooms || a.rooms.includes("*") || a.rooms.includes(room); }
 function roomAgents() { return agents.filter(inRoom); }
 function drawRoster() {

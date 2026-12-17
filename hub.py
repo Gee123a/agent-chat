@@ -779,6 +779,28 @@ class Hub:
             names.append("general")
         return names
 
+    def remove_room(self, room):
+        """Delete a room's messages, plans, members and repo. A copy of the database is saved first."""
+        if room == "general":
+            raise ValueError("#general can't be removed.")
+        if self.thinking_in(room):
+            raise ValueError("An AI is still answering in that room. Try again when it's done.")
+        folder = Path(self.db_path).parent / "backups"
+        folder.mkdir(exist_ok=True)
+        copy = sqlite3.connect(str(folder / f"removed-{room}-{time.strftime('%Y%m%d-%H%M%S')}.db"))
+        with self.night_lock:
+            with self.lock:
+                self.db.backup(copy)
+                for table in ("messages", "plans", "members"):
+                    self.db.execute(f"DELETE FROM {table} WHERE room=?", (room,))
+                self.db.execute("DELETE FROM settings WHERE key IN (?, ?)", (f"team_repo:{room}", f"overnight:{room}"))
+                self.db.commit()
+                self.team_repos.pop(room, None)
+                self.overnight.pop(room, None)
+                self.flight.pop(room, None)
+        copy.close()
+        self.broadcast(None, {"type": "room_removed", "room": room})
+
     # ---------------------------------------------------------- agents
     def agents(self):
         with self.lock:
@@ -1710,6 +1732,18 @@ def make_handler(hub):
                 except (ValueError, TypeError, OverflowError) as e:
                     return self.send_json({"error": str(e)}, 400)
                 self.send_json(hub.overnight_view(room))
+            elif u.path == "/api/rooms/remove":  # only the owner: the team password is not enough
+                owner = os.environ.get("AGENT_CHAT_OWNER_PASSWORD", "")
+                if not owner:
+                    return self.send_json({"error": "Removing rooms isn't set up: the server has no owner password."}, 403)
+                if not hmac.compare_digest(str(data.get("password") or "").encode(), owner.encode()):
+                    time.sleep(1)  # slow down guessing
+                    return self.send_json({"error": "Wrong owner password."}, 403)
+                try:
+                    hub.remove_room(hub.norm_room(data.get("room")))
+                except ValueError as e:
+                    return self.send_json({"error": str(e)}, 400)
+                self.send_json({"ok": True})
             elif u.path == "/api/rooms/members":
                 try:
                     hub.set_member(data.get("room"), str(data.get("agent", "")), bool(data.get("member")))
