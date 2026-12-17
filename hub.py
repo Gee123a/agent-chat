@@ -224,6 +224,10 @@ class Hub:
                     self.team_repos.setdefault(k.split(":", 1)[1] if ":" in k else "general", v)
             self.overnight = {k.split(":", 1)[1]: json.loads(v) for k, v in
                               self.db.execute("SELECT key, value FROM settings WHERE key LIKE 'overnight:%'").fetchall()}
+            for room in [r for r, st in self.overnight.items() if "steps" not in st]:  # saved by the first version: drop it
+                del self.overnight[room]
+                self.db.execute("DELETE FROM settings WHERE key=?", (f"overnight:{room}",))
+            self.db.commit()
             try:  # client message id: lets a retried send be recognised instead of posted twice
                 self.db.execute("ALTER TABLE messages ADD COLUMN cid TEXT")
             except sqlite3.OperationalError:
@@ -270,7 +274,7 @@ class Hub:
                 out.append({**a, "gone": not (self.upload_dir / a["id"] / "data").exists()})
         return out
 
-    def _insert(self, room, sender, kind, text, cid=None, reply_to=None, attach_ids=None, model=None):
+    def _insert(self, room, sender, kind, text, cid=None, reply_to=None, attach_ids=None, model=None, plans=True):
         """Store a message. Returns (message, created). A repeat of a known cid is not stored again."""
         ts = time.time()
         with self.lock:
@@ -295,12 +299,12 @@ class Hub:
         self.broadcast(room, {"type": "message", "message": msg})
         if kind == "agent":
             self.touch(room, sender)
-        if kind in ("human", "agent"):
+        if plans and kind in ("human", "agent"):
             self.ingest_plans(room, sender, text)  # a ```plan block in a message becomes a shared plan
         return msg, True
 
-    def add_message(self, room, sender, kind, text, cid=None, model=None):
-        return self._insert(room, sender, kind, text, cid, model=model)[0]
+    def add_message(self, room, sender, kind, text, cid=None, model=None, plans=True):
+        return self._insert(room, sender, kind, text, cid, model=model, plans=plans)[0]
 
     def post(self, room, sender, kind, text, cid=None, reply_to=None, attach_ids=None):
         """Add a message and wake any agents it mentions (only the first time this cid is seen)."""
@@ -368,9 +372,17 @@ class Hub:
             for n, item in enumerate(master["items"], 1):
                 text = item["text"].split(" — ")[0]
                 owner = next((names[x.strip().lower()] for x in re.findall(r"\(([^()]+)\)", text) if x.strip().lower() in names), None)
-                after = re.search(r"\(after ([\d, ]+)\)", text, re.I)
+                after = re.search(r"\(after\b([^()]*)\)", text, re.I)
+                if after and not re.fullmatch(r"[\d, ]*\d[\d, ]*", after.group(1).strip()):
+                    raise ValueError(f"Step {n} has “{after.group(0)}”. Write step numbers, like (after 1) or (after 1, 2).")
                 steps.append(new_step(n, text, owner, "done" if item["state"] == "done" else "todo",
                                       [int(x) for x in re.findall(r"\d+", after.group(1))] if after else [], True))
+            ready = {s["n"] for s in steps if s["state"] == "done"}
+            while more := {s["n"] for s in steps if set(s["after"]) <= ready} - ready:
+                ready |= more
+            if len(ready) < len(steps):
+                bad = ", ".join(str(s["n"]) for s in steps if s["n"] not in ready)
+                raise ValueError(f"Step {bad} can never start: it waits for a step that doesn't exist, or the steps wait for each other.")
             now, last = time.time(), self.last_id(room)
             hours = min(hours, 24)
             self._night_save(room, {"title": master["title"], "until": now + hours * 3600, "max": max(0, max_messages),
@@ -570,7 +582,7 @@ class Hub:
             step = next(s for s in state["steps"] if s["n"] == task["n"])
             if task["kind"] == "work":
                 step["state"] = "todo"
-            if "too long" in error:
+            if "too long" in error or "timed out" in error.lower():  # our connectors, and agents reached by URL
                 step["timeouts"] += 1
                 if step["timeouts"] >= 2:
                     step.update(state="blocked", reason="timed out twice; it needs to be split into smaller steps")
@@ -1150,10 +1162,13 @@ class Hub:
             if text and text != "[no reply]":
                 usage = resp.get("result", {}).get("usage")
                 model = clean_model(usage.get("model")) if isinstance(usage, dict) else None
-                reply = self.add_message(room, name, "agent", text, model=model)
+                with self.night_lock:  # so the night cannot be stopped between these lines
+                    late = bool(msg.get("night")) and self.flight.get(room, {}).get("mid") != msg["night"]
+                    reply = self.add_message(room, name, "agent", text, model=model, plans=not late)
+                    # a reported result wakes nobody: the chat hands out what comes next, so nobody runs ahead
+                    result = bool(msg.get("night")) and not late and self.night_reply(room, msg["night"], text)
                 self.set_delivery(mid, room, name, "replied")
-                # a reported result wakes nobody: the chat hands out what comes next, so nobody runs ahead
-                if not (msg.get("night") and self.night_reply(room, msg["night"], text)):
+                if not late and not result:
                     self.route(reply)
             else:
                 self.set_delivery(mid, room, name, "replied", "nothing to add")
