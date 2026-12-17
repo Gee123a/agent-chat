@@ -64,6 +64,14 @@ def post(d, cfg, sender, kind, text):
 
 
 def connector(root):
+    if not WINDOWS:
+        return start_connector(root)  # the lock is handed to the child, so there is no gap
+    with open(root / ".bridge" / "start.lock", "a") as turn:  # one starter at a time until the child holds its lock
+        grab(turn, wait=True)
+        start_connector(root)
+
+
+def start_connector(root):
     """Start the connector in the background unless it is already running (it holds the lock while it lives)."""
     lock = open(root / ".bridge" / "connector.lock", "a")
     if not grab(lock):
@@ -83,7 +91,7 @@ def connector(root):
             p = subprocess.Popen(run, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, env=env, **io)
         except OSError:
             p = subprocess.Popen(run, creationflags=flags, env=env, **io)
-        for _ in range(50):  # the connector writes its pid once it holds the lock
+        for _ in range(100):  # the connector writes its pid once it holds the lock
             if pid.exists() or p.poll() is not None:
                 break
             time.sleep(0.1)

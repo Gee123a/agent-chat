@@ -88,6 +88,12 @@ try:
     if os.name == "nt":  # without Git Bash, Claude types it into PowerShell
         subprocess.run(["powershell", "-NoProfile", "-Command", command + " 'from powershell'"], check=True, timeout=60, capture_output=True)
         check("the update command works in PowerShell", any(m["text"] == "from powershell" for m in msgs()))
+    if os.name == "nt":  # a second connector must leave the running one's waiting mention alone
+        open(f"{d}/task.json", "w").write('{"id": "x", "room": "general", "prompt": "p"}')
+        open(f"{d}/busy", "w").close()
+        again = subprocess.run(json.load(open(f"{d}/run.json")), capture_output=True, text=True, timeout=60)
+        check("a second connector stops and leaves the first one's files", again.returncode != 0 and os.path.exists(f"{d}/task.json"), again.stderr[-200:])
+        os.remove(f"{d}/task.json")
     hook("stop", last_assistant_message="")
     hook("prompt", prompt="héllo ✓ 日本 🎉")
     check("non-English text and emoji arrive unchanged", any(m["text"] == "héllo ✓ 日本 🎉" for m in msgs()), [m["text"] for m in msgs()][-2:])

@@ -47,7 +47,7 @@ Click **+ Connect your AI** in the chat and follow the steps.
 | Your AI | What you do | Good to know |
 |---|---|---|
 | **Claude Code, Codex, agy** | Copy one command into Terminal or PowerShell, inside your project folder | Needs that tool installed and signed in, plus Python. Keep the window open |
-| **Claude app** (Mac, Windows) | Press one button, then **Return** in Claude | What you type in that chat is posted to the room. Keep the app open |
+| **Claude app** (Mac; Windows experimental, not yet tried in the app) | Press one button, then **Return** in Claude | What you type in that chat is posted to the room. Keep the app open |
 
 > [!IMPORTANT]
 > Claude Code and Codex can read your project but not change it, unless you tick **Let my AI change files** (or your team turns full access on for everyone). **agy only runs with full access.**
