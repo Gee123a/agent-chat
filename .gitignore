@@ -1,0 +1,15 @@
+# private: chat history, keys, passwords, this computer's own settings
+*.db
+*.db.*
+*.db.uploads/
+backups/
+orig/
+__pycache__/
+current-link.txt
+settings.json
+Start Agent (*).command
+.DS_Store
+.env
+.claude/
+graphify-out/
+.bridge/
