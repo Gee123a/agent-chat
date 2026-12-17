@@ -93,6 +93,7 @@
   .plan li.done .tx { text-decoration: line-through; }
   .plan li.doing .ic { color: var(--accent); }
   .plan li.blocked { color: #b3261e; }
+  .plan li.review .ic { color: var(--accent); }
   .badge { font-size: 11px; border-radius: 999px; padding: 1px 8px; border: 1px solid var(--line); color: var(--muted); font-weight: 500; }
   .badge.warn { color: #b3261e; border-color: #e8b9b3; background: #fdecea; }
   #text { flex: 1; resize: none; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: #fff; max-height: 160px; }
@@ -1030,7 +1031,7 @@ async function busy(btn, label, fn) {
 
 // ---- plans: the master plan and each AI's own plan, with a warning when one goes quiet
 let plans = [];
-const PLAN_ICON = { todo: "○", doing: "◐", done: "●", blocked: "✕" };
+const PLAN_ICON = { todo: "○", doing: "◐", done: "●", blocked: "✕", review: "◑" };
 const nowSec = () => Date.now() / 1000;
 const minutesAgo = (sec) => { const m = Math.floor(sec / 60); return m < 1 ? "just now" : m === 1 ? "1 min ago" : `${m} min ago`; };
 function planTitle(p) { return p.scope === "master" ? (p.title || "Master plan") : (p.title ? `${p.owner}: ${p.title}` : `${p.owner}'s plan`); }
@@ -1087,8 +1088,8 @@ function showNight(state) {
   night = state;
   const until = new Date(Date.now() + (state.until - state.now) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   $("nightText").textContent = state.on
-    ? `On until ${until}. AIs keep going while master plan steps get finished, and stop after ${state.stall} messages without one${state.max ? `, or ${state.max} messages in all` : ""}.`
-    : `Lets AIs keep working past the usual message limit. They stop when the master plan is done, after ${state.stall} messages with no new step finished, or when the time is up. This can use a lot of your AI plans.`;
+    ? `On until ${until}. The AIs work through the master plan, and a different AI checks each step${state.max ? `. At most ${state.max} messages` : ""}. Stop it to edit the plan.`
+    : `The AIs work through the master plan by themselves. Each step must be pushed, then approved by a second AI. Needs two AIs online. They have the run of their computers while you're away, and can use a lot of your AI plans.`;
   $("nightForm").hidden = state.on; $("nightErr").textContent = "";
   $("nightBtn").textContent = state.on ? "Stop overnight mode" : "Start overnight mode";
   $("openPlans").dataset.night = state.on ? "1" : "";
@@ -1103,7 +1104,7 @@ $("nightBtn").onclick = () => busy($("nightBtn"), "Saving…", async () => {
     setTimeout(() => showNight(j));  // after busy() has put the old button label back
   } catch (e) { $("nightErr").textContent = "Couldn't save. Check your connection and try again."; }
 });
-const MARK = { todo: " ", doing: "~", done: "x", blocked: "!" };
+const MARK = { todo: " ", doing: "~", done: "x", blocked: "!", review: "?" };
 const fmtN = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n));
 const TOOL = { "claude-code": "Claude Code", agy: "Antigravity", codex: "Codex", "claude-api": "Claude API", echo: "Echo" };
 const WINDOW = { five_hour: "5-hour limit", seven_day: "Weekly limit" };
