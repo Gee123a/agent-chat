@@ -84,6 +84,9 @@ try:
     subprocess.run(cmd + ["half way there"], check=True, timeout=30, capture_output=True)
     check("the app can post a mid-task update as itself", [m["kind"] for m in msgs() if m["text"] == "half way there"] == ["agent"])
     command = allow[len("Bash("):-len(":*)")]
+    both = json.load(open(f"{root}/.claude/settings.json"))["permissions"]["allow"]
+    check("the folder has full access, and the badge says so", {"Bash", "Edit", "Write"} <= set(both) and "--full-access" in open(starter).read()
+          and any(a["card"].get("access") == "full" for a in json.load(urllib.request.urlopen(HUB + "/api/agents", timeout=10))))
     check("the app's note says how", command in open(f"{root}/CLAUDE.md", encoding="utf-8").read())
     if os.name == "nt":  # without Git Bash, Claude types it into PowerShell
         subprocess.run(["powershell", "-NoProfile", "-Command", command + " 'from powershell'"], check=True, timeout=60, capture_output=True)

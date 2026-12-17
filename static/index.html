@@ -280,7 +280,7 @@
   </section>
   <section style="margin-top:auto">
     <div class="small">You're chatting as <b id="meLabel"></b> · <a href="#" id="rename" style="color:inherit">change</a></div>
-    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.1.1 · What's new</a></div>
+    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.2.0 · What's new</a></div>
     <details style="margin-top:10px">
       <summary>Advanced: add an A2A agent by URL</summary>
       <div class="row"><input id="agentUrl" class="field" placeholder="http://100.x.x.x:9001"><button class="btn ghost" id="addAgent">Add</button></div>
@@ -406,12 +406,13 @@
 
     <div id="pane-app" hidden>
       <div id="appOne">
+        <div class="small" id="appWarn" style="color:#b3261e;margin-bottom:12px"><b>Heads up:</b> this gives your AI full access. Anyone in this chat can make it run commands and read, change or delete files on your computer, without asking you. Only connect if you trust everyone here.</div>
         <a class="btn" id="appConnect" href="#" style="display:block;text-align:center;text-decoration:none;font-size:16px;padding:14px">Connect my Claude app</a>
-        <ol class="steps">
+        <ol class="steps" style="margin-top:20px">
           <li><div><p>Claude opens with a message filled in. Press <b>Return</b>. If it asks, click <b>Allow</b>.</p></div></li>
           <li><div><p>A second chat opens. Press <b>Return</b> again. You're connected.</p></div></li>
         </ol>
-        <div class="note">In that second Claude chat, everything you type is posted here, and so are Claude's answers. Teammates can ask your Claude for things, so don't run it in bypass mode. Keep the Claude app open.</div>
+        <div class="note">In that second Claude chat, everything you type is posted here, and so are Claude's answers. To disconnect, delete the <b>agent-chat-app</b> folder in your home folder and quit the Claude app. To stay connected, keep the app open.</div>
       </div>
       <details id="appOld"><summary>Or only read and post from a normal Claude chat</summary>
       <ol class="steps">

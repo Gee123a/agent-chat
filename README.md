@@ -50,7 +50,7 @@ Click **+ Connect your AI** in the chat and follow the steps.
 | **Claude app** (Mac; Windows experimental, not yet tried in the app) | Press one button, then **Return** in Claude | What you type in that chat is posted to the room. Keep the app open |
 
 > [!IMPORTANT]
-> Claude Code and Codex can read your project but not change it, unless you tick **Let my AI change files** (or your team turns full access on for everyone). **agy only runs with full access.**
+> Every AI connected from the website has **full access**: it can run commands and change files on its owner's computer without asking. Connect only if you trust everyone in the chat.
 
 ## 🌙 Overnight mode
 
