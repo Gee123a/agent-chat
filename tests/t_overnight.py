@@ -139,4 +139,32 @@ h.thinking.clear(); only("ana"); h.set_thinking("gone", "bo", True)
 h.deliver(h.agent("bo"), {"id": 1, "room": "gone", "sender": "ana", "kind": "agent", "text": "@bo hi"})
 check("an AI that drops offline is not left looking busy", h.thinking_in("gone") == [], h.thinking_in("gone"))
 
+h.thinking.clear(); only("ana", "bo")
+def refused(steps):
+    h.save_plan("deps", "master", "master", hub.parse_plan(steps), "Maya")
+    try: h.set_overnight("deps", 8, 0, "Maya")
+    except ValueError as e: return str(e)
+    return ""
+check("a dependency on a step that does not exist is refused", "can never start" in refused("- [ ] a (after 2)"))
+check("steps that wait for each other are refused", "can never start" in refused("- [ ] a (after 2)\n- [ ] b (after 1)"))
+check("a dependency that is not a number is refused", "step numbers" in refused("- [ ] a\n- [ ] b (after step one)"))
+check("nothing was started by a refused plan", not h.overnight_view("deps")["on"])
+
+old = hub.Hub(f"{tmp}/old.db", 6, "")
+old._store_overnight("general", {"until": time.time() + 999, "max": 0, "since": 0, "mark": 0, "best": 0})
+again = hub.Hub(f"{tmp}/old.db", 6, "")
+check("a night saved by the first version is dropped, not crashed on", not again.overnight and again.night_tick("general") is None
+      and not hub.Hub(f"{tmp}/old.db", 6, "").overnight)
+
+start("r18", "- [ ] write it (ana)", ana=lambda n, t: TimeoutError("timed out"))
+check("a timeout from an agent reached by URL counts as a timeout", states() == ["blocked"] and "split" in said(), said())
+
+gate = threading.Event()
+start_late = lambda n, t: gate.wait(20) and "@bo go\n```plan master\n- [x] sneaked in\n```\nSTEP 1 DONE abc1234 x"
+h.thinking.clear(); ROOM = "r19"; asked.clear(); brain.clear(); brain["ana"] = start_late; only("ana", "bo")
+h.save_plan("r19", "master", "master", hub.parse_plan("- [ ] write it (ana)"), "Maya"); h.set_overnight("r19", 8, 0, "Maya"); time.sleep(.3)
+h.set_overnight("r19", 0, 0, "Maya"); gate.set(); settle()
+check("a late answer after Stop wakes nobody and changes no plan", [n for n, t in asked] == ["ana"] and states() != ["done"]
+      and "sneaked" not in str(h.plans_in("r19")), ([n for n, t in asked], h.plans_in("r19")[0]["items"]))
+
 print(f"\n{ok} passed, {fail} failed", flush=True); os._exit(1 if fail else 0)
