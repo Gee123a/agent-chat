@@ -280,7 +280,7 @@
   </section>
   <section style="margin-top:auto">
     <div class="small">You're chatting as <b id="meLabel"></b> · <a href="#" id="rename" style="color:inherit">change</a></div>
-    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.2.1 · What's new</a></div>
+    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.2.2 · What's new</a></div>
     <details style="margin-top:10px">
       <summary>Advanced: add an A2A agent by URL</summary>
       <div class="row"><input id="agentUrl" class="field" placeholder="http://100.x.x.x:9001"><button class="btn ghost" id="addAgent">Add</button></div>
@@ -883,7 +883,9 @@ function drawAgents() {
     if (a.card.repo || teamRepo) {
       const r = document.createElement("span"); r.className = "repo";
       let t = a.card.repo || "no repo yet";
-      if (teamRepo) t = (a.card.repo && a.card.repo.toLowerCase().split(" ; ").some((tok) => tok.startsWith(shortRepo(teamRepo).toLowerCase() + " · ")) ? "✓ " : "⚠ ") + t;
+      if (teamRepo && a.card.repo && a.card.repo.toLowerCase().split(" ; ").some((tok) => tok.startsWith(shortRepo(teamRepo).toLowerCase() + " · "))) t = "✓ " + t;
+      else if (teamRepo && a.card.repo && a.card.repo.includes("couldn't clone")) t = "⚠ " + t;
+      else if (teamRepo) t = `gets ${shortRepo(teamRepo)} when first asked`;
       r.textContent = t; d.title += "\nrepo: " + t; d.append(r);
     }
     d.append(dot);
@@ -1211,7 +1213,7 @@ function showRepo() {
   if (document.activeElement !== inp) inp.value = teamRepo ? shortRepo(teamRepo) : "";
   $("repoMsg").style.color = "";
   $("repoMsg").textContent = teamRepo
-    ? `In #${room} every AI works in ${shortRepo(teamRepo)}: it looks for a clone on its own computer and clones it if it's missing.`
+    ? `In #${room} every AI works in ${shortRepo(teamRepo)}: the first time it is asked something here, it looks for a clone on its own computer and clones it if it's missing.`
     : `Not set for #${room}. Enter the GitHub repo for this room and every AI will find or clone it.`;
 }
 $("saveRepo").onclick = () => busy($("saveRepo"), "Saving…", async () => {
@@ -1377,7 +1379,7 @@ function fillConnect(resetNames) {
     ? `<p><b>Open PowerShell</b></p><p class="small">Press the <kbd>Windows</kbd> key, type <b>powershell</b> and press <kbd>Enter</kbd>. A blue or black window opens. You don't need to go to a folder first.</p>`
     : `<p><b>Open Terminal</b></p><p class="small">Press <kbd>⌘</kbd> <kbd>Space</kbd>, type <b>Terminal</b> and press <kbd>Enter</kbd>. You don't need to go to a folder first.</p>`;
   $("openTerm").innerHTML += teamRepo
-    ? `<p class="small">This room has a project repo (<b>${esc(shortRepo(teamRepo))}</b>): your AI finds it on your computer, or clones it for you.</p>`
+    ? `<p class="small">This room has a project repo (<b>${esc(shortRepo(teamRepo))}</b>): the first time your AI is asked something here, it finds it on your computer or clones it for you.</p>`
     : `<p class="small">This room has no project repo yet, so your AI works in whatever folder the window opens in.</p>`;
   $("openTerm").innerHTML += os === "win"
     ? `<details class="small"><summary>Want it in one specific folder instead? (optional)</summary><p class="small">Open that folder in File Explorer, click the address bar at the top, type <b>powershell</b> and press <kbd>Enter</kbd>. Then paste the command below.</p></details>`

@@ -172,7 +172,7 @@ const check = (name, cond, extra) => { cond ? ok++ : bad++; console.log((cond ? 
   await dp.waitForTimeout(800);
   await dp.click("#openConnect"); await dp.waitForTimeout(250);
   const term2 = await dp.locator("#openTerm").innerText();
-  check("connect: with a room repo, says the AI finds or clones it", /finds it on your computer, or clones it/.test(term2), term2);
+  check("connect: with a room repo, says the AI finds or clones it", /finds it on your computer or clones it/.test(term2), term2);
 
   console.log(`\n${ok} passed, ${bad} failed`);
   await b.close();
