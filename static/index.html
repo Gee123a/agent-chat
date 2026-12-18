@@ -280,7 +280,7 @@
   </section>
   <section style="margin-top:auto">
     <div class="small">You're chatting as <b id="meLabel"></b> · <a href="#" id="rename" style="color:inherit">change</a></div>
-    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.2.0 · What's new</a></div>
+    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.2.1 · What's new</a></div>
     <details style="margin-top:10px">
       <summary>Advanced: add an A2A agent by URL</summary>
       <div class="row"><input id="agentUrl" class="field" placeholder="http://100.x.x.x:9001"><button class="btn ghost" id="addAgent">Add</button></div>
@@ -868,7 +868,7 @@ function drawAgents() {
     const label = document.createElement("span"); label.className = "label"; label.textContent = a.name;
     const dot = document.createElement("span"); dot.className = "status" + (a.online ? " on" : "");
     d.append(avatar(a.name, true), label);
-    if (!a.online) {  // an AI that is gone can be cleared away; it comes back by itself when it reconnects
+    if (!a.online) {  // an AI that is gone can be cleared away; it comes back, in the same rooms, when it reconnects
       d.style.opacity = ".65";
       const x = document.createElement("span"); x.className = "x show"; x.textContent = "remove";
       x.onclick = async () => { x.textContent = "removing…"; x.style.pointerEvents = "none"; try { await api("/api/agents/" + encodeURIComponent(a.name), { method: "DELETE" }, 20000); } catch (e) {} };

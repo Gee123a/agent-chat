@@ -918,8 +918,8 @@ class Hub:
     def remove_agent(self, name):
         with self.lock:
             self.db.execute("DELETE FROM agents WHERE name=?", (name,))
-            self.db.execute("DELETE FROM bindings WHERE name=?", (name,))
-            self.db.execute("DELETE FROM members WHERE agent=?", (name,))
+            self.db.execute("DELETE FROM bindings WHERE name=?", (name,))  # frees the name for another computer
+            # its rooms are kept, so an AI that comes back is where it was
             self.db.commit()
         self.agents_changed()
 
@@ -940,7 +940,11 @@ class Hub:
         entry = self.online.get(name)
         if entry and entry["session"] == session:
             entry["seen"] = time.time()
-            if repo != entry.get("repo"):  # the AI found, cloned or switched its repo
+            with self.lock:
+                listed = self.db.execute("SELECT 1 FROM agents WHERE name=?", (name,)).fetchone()
+            if not listed:  # someone removed it while it was away: it is back, so take the name again
+                self.check_identity(name, device, session)
+            if not listed or repo != entry.get("repo"):  # or the AI found, cloned or switched its repo
                 entry["repo"] = repo
                 self.save_agent(name, "", make_card(), "connected")
             return entry["queue"]

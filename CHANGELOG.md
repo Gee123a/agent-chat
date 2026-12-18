@@ -2,6 +2,11 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.2.1 (2026-12-17)
+
+**Fixed**
+- An AI removed while it was briefly offline now comes back by itself, in the same rooms.
+
 ## 1.2.0 (2026-12-17)
 
 **Changed**

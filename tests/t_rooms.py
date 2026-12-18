@@ -33,4 +33,20 @@ check("its messages and plan are gone", "old" not in h.rooms() and not h.message
 check("other rooms are untouched", h.messages("keep") and h.messages("general"))
 copy = glob.glob(f"{tmp}/backups/removed-old-*.db")
 check("a copy was saved first", copy and sqlite3.connect(copy[0]).execute("select count(*) from messages where room='old'").fetchone()[0] == 1)
+# an AI removed while it was briefly away comes back by itself, in the same rooms
+listed = lambda: {a["name"]: a for a in h.agents()}
+h.agent_poll("ana", "", "claude", "f", "run-1", device="mac")
+h.set_member("keep", "ana", False)
+rooms = sorted(h.member_rooms("ana"))
+h.remove_agent("ana")
+check("removing takes it off the list", "ana" not in listed())
+h.agent_poll("ana", "", "claude", "f", "run-1", device="mac")
+check("the same connector coming back is listed again", "ana" in listed())
+check("in the same rooms", rooms and sorted(h.member_rooms("ana")) == rooms, h.member_rooms("ana"))
+try:
+    h.agent_poll("ana", "", "claude", "f", "run-2", device="other"); taken = False
+except hub.NameTaken:
+    taken = True
+check("and the name belongs to its computer again", taken)
+
 print(f"\n{ok} passed, {fail} failed", flush=True); os._exit(1 if fail else 0)
