@@ -2,6 +2,12 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.2.3 (2026-12-18)
+
+**Changed**
+- The side panel can be dragged wider or narrower (double-click the edge to reset).
+- AI names are no longer cut short: the repo line sits under the name.
+
 ## 1.2.2 (2026-12-18)
 
 **Changed**
