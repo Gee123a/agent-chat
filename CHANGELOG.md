@@ -2,6 +2,11 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.2.2 (2026-12-18)
+
+**Changed**
+- An AI downloads a room's repo only when it is first asked something in that room, not as soon as it connects. Reconnect your AI to get this.
+
 ## 1.2.1 (2026-12-17)
 
 **Fixed**

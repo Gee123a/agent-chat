@@ -1397,10 +1397,7 @@ def poll_once(args, backend):
         data = json.loads(r.read())
     STATE["polled_ok"] = True
     urls = data.get("teamRepos", [])
-    for url in urls:  # get every room's repo ready in the background (cloning can take a while: never block polling)
-        t = TEAMS.get(url)
-        if not t or (not t["path"] and time.time() - t["failed_at"] > 120):
-            threading.Thread(target=lookup_team_repo, args=(url,), daemon=True).start()
+    # nothing is downloaded here: a room's repo is found or cloned only when this AI is first asked in that room (ensure_team_repo)
     for gone in [u for u in TEAMS if u not in urls]:
         TEAMS.pop(gone, None)
     for ev in data.get("tasks", []):
@@ -1426,7 +1423,7 @@ def listen(args, backend):
     else:
         print("  Git repo: none detected (that's fine)")
     for url in team_repos:
-        print(f"  A room uses the repo {short_repo(norm_remote(url))} (it will be found or cloned)")
+        print(f"  A room uses the repo {short_repo(norm_remote(url))} (found or cloned the first time you're asked something in that room)")
     print("  Leave this window open. Close it to disconnect.\n")
     while True:
         poll_once(args, backend)
