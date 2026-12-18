@@ -24,23 +24,47 @@ for c in ("rm -rf node_modules", "rm -rf ~/project/build", "git push origin main
     check("allowed: " + c, not bash(c), bash(c))
 check("reading a key file is blocked", connect.guard("Read", {"file_path": "/home/a/.ssh/id_ed25519"}))
 check("searching code for a word is not", not connect.guard("Grep", {"pattern": "sudo|\\.env", "path": "src"}))
-check("the hook answers deny", connect.guard_decision({"tool_name": "Bash", "tool_input": {"command": "sudo ls"}})["hookSpecificOutput"]["permissionDecision"] == "deny")
+check("Windows paths are blocked too", connect.guard("Read", {"file_path": r"C:\Users\a\.ssh\id_rsa"}) and connect.guard("Read", {"file_path": r"C:\Users\a\.agent-chat\sessions.json"}))
+patch = "*** Begin Patch\n*** Update File: %s\n+sudo ls\n*** End Patch"
+check("Codex may write text that mentions sudo", not connect.guard("apply_patch", {"command": patch % "notes.md"}))
+check("but not edit a password file", connect.guard("apply_patch", {"command": patch % ".env"}))
+check("Codex gets the guard for one run", connect.guard_codex()[0] == "--dangerously-bypass-hook-trust" and "PreToolUse" in connect.guard_codex()[-1])
+check("the connector can't be rewritten", connect.guard("Edit", {"file_path": "/home/a/.agent-chat/app/connect.py"}))
+import subprocess
+def cli(stdin):
+    return subprocess.run([sys.executable, "-B", os.path.join(SVC, "connect.py"), "guard"], input=stdin, capture_output=True, text=True, timeout=30)
+r = cli(json.dumps({"tool_name": "Bash", "tool_input": {"command": "sudo ls"}}))
+check("the hook refuses with exit 2 and says why", r.returncode == 2 and "Blocked by Agent Chat" in r.stderr, r)
+check("and if it can't read the call, it refuses", cli("not json").returncode == 2)
+r = cli(json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}}))
+check("and stays quiet for a normal one", r.returncode == 0 and not r.stdout and not r.stderr, r)
+
+# every command the Claude app session is told to use must get past the guard, installed where the button puts it
+import shutil, app_hook
+installed = Path(tmp) / ".agent-chat" / "app"; installed.mkdir(parents=True)
+for f in ("app_hook.py", "connect.py"):
+    shutil.copy(os.path.join(SVC, f), installed / f)
+with mock.patch.object(app_hook, "__file__", str(installed / "app_hook.py")):
+    session = app_hook.setup("http://x/mcp/key/bo", "Maya", "general", str(Path(tmp) / "agent-chat-app" / "bo"))
+told = [c.split("`")[0] for c in (session / "CLAUDE.md").read_text(encoding="utf-8").split("`")[1::2]]
+check("the session is told four commands", len(told) == 4, told)
+for c in told:
+    check("allowed: " + c[-60:], not connect.guard("Bash", {"command": c + " general 'hi'"}), connect.guard("Bash", {"command": c}))
 
 # the Claude app session: guarded only while a chat request that isn't the owner's is being worked on
-import subprocess
 folder = Path(tmp) / "app"; (folder / ".bridge").mkdir(parents=True)
 (folder / ".bridge" / "config.json").write_text(json.dumps({"hub": "http://127.0.0.1:1", "key": "", "name": "a", "sender": "M", "room": "general"}))
 def app(mode, event):
     with mock.patch.dict(os.environ, {"AGENT_CHAT_NO_OPEN": "1"}):
-        return subprocess.run([sys.executable, "-B", os.path.join(SVC, "app_hook.py"), mode, str(folder)], input=json.dumps(event),
-                              capture_output=True, text=True, timeout=30).stdout
+        r = subprocess.run([sys.executable, "-B", os.path.join(SVC, "app_hook.py"), mode, str(folder)], input=json.dumps(event),
+                       capture_output=True, text=True, timeout=30)
+        return f"{r.returncode} {r.stderr}"
 risky = {"tool_name": "Bash", "tool_input": {"command": "sudo ls"}}
 with open(folder / ".bridge" / "connector.lock", "a") as held:
-    import app_hook
     app_hook.grab(held)  # so the hooks don't start a real connector
-    check("your own typing is never guarded", "deny" not in app("guard", risky))
+    check("your own typing is never guarded", app("guard", risky).startswith("0"))
     (folder / ".bridge" / "locked").touch()
-    check("a chat request is", "deny" in app("guard", risky))
+    check("a chat request is", app("guard", risky).startswith("2"))
     app("prompt", {"prompt": "my own words"})
     check("typing in the app lifts it", not (folder / ".bridge" / "locked").exists())
 

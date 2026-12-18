@@ -140,9 +140,7 @@ def hook(mode, folder):
     if mode == "guard":  # before every tool, while a chat request is being worked on
         if (d / "locked").exists():
             import connect
-            refused = connect.guard_decision(ev)
-            if refused:
-                print(json.dumps(refused))
+            connect.guard_hook(ev)
         return
     if mode != "interrupt":
         connector(Path(folder))  # after a restart of the Mac, using the session brings the connector back

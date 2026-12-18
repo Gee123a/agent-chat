@@ -124,7 +124,7 @@ WIPE_RE = re.compile(r"\brm\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*[rR][A-Za-z]*\s+(?:-[A
                      r"(?:/|~|\$HOME|\$\{HOME\}|[A-Za-z]:\\)[/\\]?\*?[\"']?(?=\s|$|[;&|)])")
 ENV_DUMP_RE = re.compile(r"(?:^|[;&|\n(`])\s*(?:printenv\b|env(?=\s*(?:$|[;&|)>`])))")
 SECRET_RE = re.compile(r"(?<![\w.])\.env(?!\.(?:example|sample|template))(?![\w])|\.ssh(?![\w.])|\bid_(?:rsa|ed25519)\b|"
-                       r"\.pem\b|\.agent-chat(?![\w-])|\.bridge(?![\w])|\.aws[/\\]credentials|\.git-credentials|"
+                       r"\.pem\b|\.agent-chat[/\\](?:device|sessions)\.json|\.bridge(?![\w])|\.aws[/\\]credentials|\.git-credentials|"
                        r"AGENT_CHAT_(?:POST|OWNER)|\.claude[/\\]settings", re.I)
 
 
@@ -133,8 +133,13 @@ def guard(tool, tool_input):
     i = tool_input if isinstance(tool_input, dict) else {}
     command = str(i.get("command") or "")
     paths = [str(i.get(k) or "") for k in ("file_path", "path", "notebook_path", "glob")]
+    if tool == "apply_patch":  # Codex's file edits: what matters is which files, not the text being written
+        paths += re.findall(r"\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)", command)
+        command = ""
     if tool == "Glob":
         paths.append(str(i.get("pattern") or ""))
+    if tool in ("Write", "Edit", "NotebookEdit", "apply_patch") and any(re.search(r"\.agent-chat[/\\]|agent_connect\.py", x) for x in paths):
+        return "it would change the chat connector itself"
     hit = RISKY_RE.search(command)
     if hit:
         return f"it runs `{hit.group(1)}`, which changes or leaves this computer"
@@ -147,14 +152,25 @@ def guard(tool, tool_input):
     return None
 
 
-def guard_decision(event):
-    """What a PreToolUse hook prints to refuse a call. None lets it run."""
-    why = guard(event.get("tool_name"), event.get("tool_input"))
-    if not why:
-        return None
-    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                   "permissionDecisionReason": f"Blocked by Agent Chat: {why}. A teammate's request can't do "
-                                   "this. Say so in your reply; only the owner can."}}
+def guard_hook(event=None):
+    """A PreToolUse hook. Exit code 2 refuses the call and shows the AI why; anything going wrong refuses it too."""
+    try:
+        event = event or json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+        why = guard(event.get("tool_name"), event.get("tool_input"))
+    except Exception as e:
+        why = f"the guard couldn't check it ({e.__class__.__name__})"
+    if why:
+        sys.stderr.write(f"Blocked by Agent Chat: {why}. A teammate's request can't do this. Say so in your reply; "
+                         "only the owner can.\n")
+        sys.exit(2)
+
+
+def guard_codex():
+    """The same guard for one Codex run. Codex only runs a hook nobody has reviewed with the bypass-hook-trust flag."""
+    argv = [sys.executable, str(Path(__file__).resolve()), "guard"]
+    command = subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
+    return ["--dangerously-bypass-hook-trust", "-c", "features.hooks=true", "-c",
+            'hooks.PreToolUse=[{matcher="*",hooks=[{type="command",command=%s}]}]' % json.dumps(command)]
 
 
 def guard_settings():
@@ -572,6 +588,13 @@ class Codex(Resumable):
             sys.exit(1)
         self._setup_sessions("codex")
         self.lock = threading.Lock()
+        try:
+            self.can_guard = "--dangerously-bypass-hook-trust" in subprocess.run(
+                [self.bin, "exec", "--help"], capture_output=True, text=True, timeout=30).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            self.can_guard = False
+        if not self.can_guard:
+            print("\n  ! This Codex is too old for the command guard: it only gets the written safety rule. Update Codex.\n")
 
     def _run_once(self, system, user, room, on_event=None):
         with self.lock:
@@ -582,6 +605,8 @@ class Codex(Resumable):
                 cmd += ["--dangerously-bypass-approvals-and-sandbox"]
             else:  # unlike agy, Codex can genuinely be held to read-only, or to the working folder
                 cmd += ["-c", f'sandbox_mode="{"workspace-write" if self.args.allow_edits else "read-only"}"']
+            if self.can_guard and not WORK["admin"]:
+                cmd += guard_codex()
             url = mcp_url(self.args)
             if url:
                 cmd += ["-c", f'mcp_servers.agent_chat.url="{url}"',
@@ -1523,10 +1548,7 @@ def listen(args, backend):
 def main():
     sys.stdout.reconfigure(line_buffering=True)
     if sys.argv[1:2] == ["guard"]:  # run by Claude Code before each tool
-        refused = guard_decision(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace")))
-        if refused:
-            print(json.dumps(refused))
-        return
+        return guard_hook()
     if len(sys.argv) > 1 and sys.argv[1] in CHAT_COMMANDS:
         hub, key, name = json.loads(os.environ["AGENT_CHAT_POST"])  # set by the connector, so the key never sits in a prompt
         return print(chat_command(hub, key, name, sys.argv[1], sys.argv[2:]))
