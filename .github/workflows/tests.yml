@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg zsh
       - run: npm install --no-audit --no-fund
-      - run: for t in app_button files history_model_wheel reply overnight; do node tests/$t.cjs || exit 1; done
+      - run: for t in app_button files history_model_wheel reply overnight side; do node tests/$t.cjs || exit 1; done
   tests:  # the one check branch protection asks for
     if: always()
     needs: [server, mac, page, windows]
