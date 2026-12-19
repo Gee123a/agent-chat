@@ -316,8 +316,16 @@ class Hub:
             self.ingest_plans(room, sender, text)  # a ```plan block in a message becomes a shared plan
         return msg, True
 
-    def add_message(self, room, sender, kind, text, cid=None, model=None, plans=True):
-        return self._insert(room, sender, kind, text, cid, model=model, plans=plans)[0]
+    def add_message(self, room, sender, kind, text, cid=None, model=None, plans=True, attach_ids=None):
+        return self._insert(room, sender, kind, text, cid, attach_ids=attach_ids, model=model, plans=plans)[0]
+
+    def add_reply(self, room, sender, text, model, plans, files):
+        """An AI's answer, with any files it sent. If a file can't be attached, the answer still posts and the room is told."""
+        try:
+            return self.add_message(room, sender, "agent", text, model=model, plans=plans, attach_ids=files)
+        except UploadError as e:
+            self.add_message(room, "hub", "system", f"{sender}'s files could not be attached: {e}")
+            return self.add_message(room, sender, "agent", text, model=model, plans=plans)
 
     def post(self, room, sender, kind, text, cid=None, reply_to=None, attach_ids=None, admin=False):
         """Add a message and wake any agents it mentions (only the first time this cid is seen)."""
@@ -1349,12 +1357,13 @@ class Hub:
             status = text.startswith("[status]")  # a progress line: shown in the chat, but it wakes nobody
             if status:
                 text = text[len("[status]"):].strip()
-            if text and text != "[no reply]":
+            files = resp.get("result", {}).get("attachments") or []
+            if (text or files) and text != "[no reply]":
                 usage = resp.get("result", {}).get("usage")
                 model = clean_model(usage.get("model")) if isinstance(usage, dict) else None
                 with self.night_lock:  # so the night cannot be stopped between these lines
                     late = bool(msg.get("night")) and self.flight.get(room, {}).get("mid") != msg["night"]
-                    reply = self.add_message(room, name, "agent", text, model=model, plans=not late)
+                    reply = self.add_reply(room, name, text, model, not late, files)
                     # a reported result wakes nobody: the chat hands out what comes next, so nobody runs ahead
                     result = bool(msg.get("night")) and not late and self.night_reply(room, msg["night"], text)
                 self.set_delivery(mid, room, name, "replied")

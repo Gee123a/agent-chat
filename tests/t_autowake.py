@@ -95,5 +95,5 @@ h2 = hub.Hub(f"{tmp}/a.db", 5, "")
 check("the limit still holds after a restart", h2.auto_route(msg, reply) is reply)
 check("another room is not affected", h2.auto_route(dict(msg, room="r8"), dict(reply, room="r8")) is not reply)
 
-print(f"\n{ok} passed, {fail} failed")
-srv.shutdown()
+print(f"\n{ok} passed, {fail} failed", flush=True)
+os._exit(bool(fail))

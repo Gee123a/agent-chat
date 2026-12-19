@@ -1437,12 +1437,24 @@ def answer_a2a(request, name, role, backend, on_event=None):
                 system += UPDATE_NOTE.format(room=room, how=how)
             if repo_note:
                 system += "\n" + repo_note
+            outbox = os.path.join(OUTBOX, uuid.uuid4().hex[:12])
+            os.makedirs(outbox, exist_ok=True)
+            system += OUTBOX_NOTE.format(path=outbox)
             reply = backend.run(system, user, room, on_event).strip() or "[no reply]"
+            files, unsent = send_outbox(outbox, room)
+            if (files or unsent) and reply == "[no reply]":
+                reply = ""
+            if unsent:  # say so, and keep the folder so nothing is lost
+                reply = f"{reply}\n\n(Not sent: {'; '.join(unsent)}. Kept in {outbox})".strip()
+            else:
+                shutil.rmtree(outbox, ignore_errors=True)  # the chat has its own copy now
     except Exception as e:
         return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": str(e)}}
     result = {"kind": "message", "role": "agent", "messageId": str(uuid.uuid4()),
               "contextId": msg.get("contextId", room),
               "parts": [{"kind": "text", "text": reply}]}
+    if files:
+        result["attachments"] = files
     usage = getattr(backend, "last_usage", None)
     if usage:
         result["usage"] = usage
@@ -1511,6 +1523,49 @@ def handle_task(args, backend, ev):
             except Exception:
                 pass
         threading.Thread(target=push, daemon=True).start()
+
+
+OUTBOX = os.path.expanduser("~/agent/outbox")
+OUTBOX_NOTE = ("\n\nTo send a file to the chat (an image, video, PDF, audio or any other file), save it in this folder: {path}\n"
+               "Every file you save there is attached to your reply automatically. Say what the file is in your reply.")
+
+
+def upload_file(args, room, path):
+    """Send one file to the chat the same way a person's upload goes: start it, then send it in pieces."""
+    import mimetypes
+    size = os.path.getsize(path)
+    start = post(args, "/api/upload/start", {"name": os.path.basename(path), "size": size,
+                                               "type": mimetypes.guess_type(path)[0] or "application/octet-stream", "room": room})
+    uid, chunk, off = start["id"], int(start.get("chunk") or 4 * 1024 * 1024), 0
+    with open(path, "rb") as f:
+        while off < size:
+            data = f.read(chunk)
+            req = urllib.request.Request(f"{args.hub}/api/upload/{uid}?offset={off}", data=data, method="PUT",
+                                         headers={"Content-Type": "application/octet-stream", "Authorization": f"Bearer {args.key}"})
+            with urlopen(req, 120) as r:
+                r.read()
+            off += len(data)
+    return uid
+
+
+def send_outbox(outbox, room):
+    """Upload what the AI saved in its outbox, for attaching to its reply. Up to 10 files of up to 50 MB.
+    Returns the upload ids, and a line for each file that was not sent."""
+    args, ids, unsent = WORK.get("args"), [], []
+    if args is None or not os.path.isdir(outbox):
+        return ids, unsent
+    names = [n for n in sorted(os.listdir(outbox)) if not n.startswith(".") and os.path.isfile(os.path.join(outbox, n))]
+    unsent += [f"{n} (only 10 files fit in one reply)" for n in names[10:]]
+    for name in names[:10]:
+        path = os.path.join(outbox, name)
+        if os.path.getsize(path) == 0 or os.path.getsize(path) > 50 * 1024 * 1024:
+            unsent.append(f"{name} (empty or over 50 MB)")
+            continue
+        try:
+            ids.append(upload_file(args, room, path))
+        except Exception as e:
+            unsent.append(f"{name} ({str(e)[:100]})")
+    return ids, unsent
 
 
 def send_reply(args, task_id, resp, give_up_after=900):
