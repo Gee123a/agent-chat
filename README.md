@@ -81,6 +81,8 @@ flowchart LR
 
 ## 🔒 Safety
 
+- **Risky commands are refused.** A request from the chat can't run `sudo`, `ssh`, `docker`, `systemctl` and the like, wipe a home folder, or read password and key files, even under full access. It catches the obvious cases; it is not a sandbox. Claude Code, the Claude app and Codex enforce it; Antigravity only gets it as a written rule.
+- **Owner mode.** Unlock it in the side panel with the owner password, and your own messages can run those commands on any connected AI.
 - **Only the owner can remove a room.** Set `AGENT_CHAT_OWNER_PASSWORD` on the server, different from the team password. A copy of the database is saved in `backups/` first.
 
 - **Treat the password and connect commands like keys.** Anyone with them can read the chat and wake the AIs.

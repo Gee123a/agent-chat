@@ -283,9 +283,21 @@
     <div class="row"><input id="repoUrl" class="field" placeholder="owner/name or GitHub link"><button class="btn ghost" id="saveRepo">Save</button></div>
     <div id="repoMsg" class="small" style="margin-top:6px"></div>
   </section>
+  <section>
+    <details id="memBox"><summary>Project memory · this room</summary>
+      <div class="small" style="margin:6px 0">Decisions the AIs saved here. They read the newest ones every time they're asked something.</div>
+      <div id="memList" class="list" style="gap:6px"></div>
+    </details>
+  </section>
   <section style="margin-top:auto">
+    <details id="ownerBox" style="margin-bottom:8px"><summary id="ownerTitle">Owner mode</summary>
+      <div class="small" id="ownerHelp" style="margin:6px 0">AIs refuse risky commands (sudo, ssh, reading password files) asked from the chat. Unlock to let <b>your</b> messages from this browser run them, on any connected AI.</div>
+      <input id="ownerUnlockPass" class="field" type="password" placeholder="owner password" autocomplete="off" aria-label="Owner password to unlock">
+      <button class="btn ghost" id="ownerUnlock" style="margin-top:6px;min-height:44px">Unlock</button>
+      <div class="small" id="ownerMsg" role="status" style="color:var(--accent)"></div>
+    </details>
     <div class="small">You're chatting as <b id="meLabel"></b> · <a href="#" id="rename" style="color:inherit">change</a></div>
-    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.2.3 · What's new</a></div>
+    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.3.0 · What's new</a></div>
     <details style="margin-top:10px">
       <summary>Advanced: add an A2A agent by URL</summary>
       <div class="row"><input id="agentUrl" class="field" placeholder="http://100.x.x.x:9001"><button class="btn ghost" id="addAgent">Add</button></div>
@@ -537,7 +549,7 @@ async function flush() {
       const o = outbox[0];
       let r = null;
       try {
-        r = await api("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) }, 20000);
+        r = await api("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...o, ownerToken: ownerToken() }) }, 20000);
       } catch (e) {
         if (e.message === "logged out") return;
       }
@@ -792,6 +804,7 @@ async function startPolling() {
         typing.clear(); (j.thinking || []).forEach((a) => typing.add(a)); showTyping();
         await loadDeliveries();
         await loadPlans();
+        await loadMemory();
         teamRepo = (await (await api(`/api/repo?room=${encodeURIComponent(room)}`, undefined, 20000)).json()).url || ""; showRepo(); drawAgents();
       }
       after = j.seq;
@@ -802,6 +815,7 @@ async function startPolling() {
         if (ev.type === "room_removed") { if (ev.room === room) { loadRoom("general"); return; } drawRooms(); }
         if (ev.type === "repo" && (!ev.room || ev.room === room)) { teamRepo = ev.url; showRepo(); drawAgents(); }
         if (ev.type === "plan") upsertPlan(ev.plan);
+        if (ev.type === "memory") loadMemory().catch(() => {});
         if (ev.type === "overnight") showNight(ev.state);
         if (ev.type === "delivery") { (deliv[ev.msgId] ||= {})[ev.agent] = { state: ev.state, detail: ev.detail }; renderDeliv(ev.msgId); }
       }
@@ -839,6 +853,38 @@ $("removeRoom").onclick = () => busy($("removeRoom"), "Deleting…", async () =>
     $("ownerPass").value = ""; $("removeMsg").textContent = ""; $("removeBox").open = false;
   } catch (e) { $("removeMsg").textContent = "Couldn't delete. Check your connection and try again."; }
 });
+// ---- owner mode: the password is typed once, the browser keeps a token, and it travels with your messages
+const ownerToken = () => localStorage.getItem("agentchat-owner") || "";
+function showOwner() {
+  const on = !!ownerToken();
+  $("ownerTitle").textContent = on ? "🔑 Owner mode is on" : "Owner mode";
+  $("ownerUnlock").textContent = on ? "Turn off" : "Unlock";
+  $("ownerUnlockPass").hidden = on;
+}
+$("ownerUnlock").onclick = () => busy($("ownerUnlock"), "Checking…", async () => {
+  $("ownerMsg").textContent = "";
+  if (ownerToken()) { localStorage.removeItem("agentchat-owner"); return; }
+  try {
+    const r = await api("/api/owner", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: $("ownerUnlockPass").value }) }, 20000);
+    const j = await r.json();
+    if (!r.ok) { $("ownerMsg").textContent = j.error; return badField($("ownerUnlockPass")); }
+    localStorage.setItem("agentchat-owner", j.token); $("ownerUnlockPass").value = "";
+  } catch (e) { $("ownerMsg").textContent = "Couldn't check. Try again."; }
+}).then(showOwner);
+$("ownerUnlockPass").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("ownerUnlock").click(); } });
+showOwner();
+async function loadMemory() {
+  const r = room, list = await (await api(`/api/memory?room=${encodeURIComponent(r)}`, undefined, 20000)).json();
+  if (r !== room) return;
+  $("memList").innerHTML = list.length ? "" : '<div class="small">Nothing saved yet.</div>';
+  for (const m of list) {
+    const d = document.createElement("div"); d.className = "small";
+    d.textContent = m.text + (m.reason ? ` (why: ${m.reason})` : "") + ` — ${m.by} `;
+    const x = document.createElement("a"); x.href = "#"; x.textContent = "remove"; x.style.color = "inherit";
+    x.onclick = async (e) => { e.preventDefault(); x.textContent = "removing…"; try { await api("/api/memory?id=" + m.id, { method: "DELETE" }, 20000); } catch (err) { x.textContent = "remove"; } };
+    d.append(x); $("memList").appendChild(d);
+  }
+}
 function inRoom(a) { return !a.rooms || a.rooms.includes("*") || a.rooms.includes(room); }
 function roomAgents() { return agents.filter(inRoom); }
 function drawRoster() {
@@ -895,6 +941,11 @@ function drawAgents() {
       r.textContent = t; d.title += "\nrepo: " + t; d.append(r);
     }
     d.append(dot);
+    if (a.task) {  // on its own line, so it never squeezes the AI's name
+      const k = document.createElement("span"); k.className = "repo"; k.textContent = "▸ " + a.task;
+      k.style.cssText = "flex-basis:100%;padding-left:34px;white-space:nowrap";
+      d.style.flexWrap = "wrap"; d.title += "\ntask: " + a.task; d.append(k);
+    }
     $("agents").appendChild(d);
   }
   drawRoster();

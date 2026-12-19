@@ -173,6 +173,9 @@ def new_step(n, text, owner, state, after, locked):
 
 
 
+ROUND_WAIT = 120  # an AI's mention waits this long at most for the others to finish talking
+
+
 class Hub:
     def __init__(self, db_path, max_agent_turns, password):
         self.db_path = db_path
@@ -185,6 +188,9 @@ class Hub:
         self.last_cleanup = 0
         self.epoch = uuid.uuid4().hex[:8]   # changes on every hub restart, so browsers know to re-sync
         self.thinking = set()               # (room, agent) pairs currently answering
+        self.held = {}                      # room -> AI messages waiting for this round to finish
+        self.round_timers = {}
+        self.round_lock = threading.Lock()
         self.deliveries = {}                # message id -> {"room": ..., "agents": {name: {state, detail}}}
         self.activity = {}                  # (room, agent) -> last time it showed signs of life
         self.offline_since = {}             # agent name -> when it was first seen offline
@@ -210,6 +216,9 @@ class Hub:
                 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS bindings(name TEXT PRIMARY KEY, device TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS members(room TEXT NOT NULL, agent TEXT NOT NULL, PRIMARY KEY(room, agent));
+                CREATE TABLE IF NOT EXISTS memory(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, text TEXT NOT NULL,
+                    reason TEXT NOT NULL, by TEXT NOT NULL, ts REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS plans(
                     room TEXT NOT NULL, scope TEXT NOT NULL, owner TEXT NOT NULL, title TEXT NOT NULL,
                     size TEXT NOT NULL, items TEXT NOT NULL, updated REAL NOT NULL, updated_by TEXT NOT NULL,
@@ -306,12 +315,84 @@ class Hub:
     def add_message(self, room, sender, kind, text, cid=None, model=None, plans=True):
         return self._insert(room, sender, kind, text, cid, model=model, plans=plans)[0]
 
-    def post(self, room, sender, kind, text, cid=None, reply_to=None, attach_ids=None):
+    def post(self, room, sender, kind, text, cid=None, reply_to=None, attach_ids=None, admin=False):
         """Add a message and wake any agents it mentions (only the first time this cid is seen)."""
         msg, created = self._insert(room, sender, kind, text, cid, reply_to, attach_ids)
         if created:
+            if admin and kind == "human":
+                msg["admin"] = True  # the owner unlocked their browser: not saved, only travels with this wake-up
             threading.Thread(target=self.route, args=(msg,), daemon=True).start()
         return msg
+
+    # ---------------------------------------------------------- memory, search, task lines
+    def remember(self, room, text, reason, by):
+        room, text = self.norm_room(room), " ".join(str(text or "").split())[:300]
+        if not text:
+            raise ValueError("Nothing to remember.")
+        with self.lock:
+            self.db.execute("INSERT INTO memory(room,text,reason,by,ts) VALUES(?,?,?,?,?)",
+                            (room, text, " ".join(str(reason or "").split())[:200], str(by or "someone")[:40], time.time()))
+            self.db.execute("DELETE FROM memory WHERE room=? AND id NOT IN (SELECT id FROM memory WHERE room=? ORDER BY id DESC LIMIT 100)",
+                            (room, room))
+            self.db.commit()
+        self.broadcast(room, {"type": "memory"})
+
+    def memories(self, room):
+        with self.lock:
+            return [dict(r) for r in self.db.execute("SELECT * FROM memory WHERE room=? ORDER BY id DESC", (self.norm_room(room),))]
+
+    def forget_memory(self, mid):
+        with self.lock:
+            row = self.db.execute("SELECT room FROM memory WHERE id=?", (mid,)).fetchone()
+            self.db.execute("DELETE FROM memory WHERE id=?", (mid,))
+            self.db.commit()
+        if row:
+            self.broadcast(row["room"], {"type": "memory"})
+
+    def memory_note(self, room, limit=600):
+        """The newest saved decisions, short enough to send with every wake-up."""
+        out, used = [], 0
+        for m in self.memories(room):
+            line = f"- {m['text']}" + (f" (why: {m['reason']})" if m["reason"] else "") + f" — {m['by']}"
+            if used + len(line) > limit:
+                break
+            out.append(line)
+            used += len(line)
+        return "\n".join(reversed(out))
+
+    def search(self, room, words, limit=15):
+        words = str(words or "").split()[:8]
+        if not words:
+            return []
+        like = " AND ".join(["text LIKE ? ESCAPE '!'"] * len(words))
+        args = ["%" + re.sub(r"([!%_])", r"!\1", w) + "%" for w in words]
+        with self.lock:
+            rows = self.db.execute(f"SELECT id, sender, text, ts FROM messages WHERE room=? AND kind!='system' AND {like} "
+                                   "ORDER BY id DESC LIMIT ?", [self.norm_room(room), *args, limit]).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+    def set_task(self, name, text):
+        agent = self.agent(name)
+        if not agent:
+            raise ValueError("No AI with that name.")
+        text = " ".join(str(text or "").split())[:60]
+        with self.lock:
+            if text:
+                self.db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", ("task:" + agent["name"], text))
+            else:
+                self.db.execute("DELETE FROM settings WHERE key=?", ("task:" + agent["name"],))
+            self.db.commit()
+        self.agents_changed()
+
+    def agent_states(self, room, me):
+        """What each other AI here is doing, so nobody waits on one that can't answer."""
+        busy = set(self.thinking_in(room))
+        out = {}
+        for a in self.agents():
+            if a["name"] != me and self.is_member(room, a["name"]):
+                state = "busy" if a["name"] in busy else ("idle" if a["online"] else "offline")
+                out[a["name"]] = state + (f", task: {a['task']}" if a["task"] else "")
+        return out
 
     # ---------------------------------------------------------- plans
     def touch(self, room, agent, now=None):
@@ -743,6 +824,8 @@ class Hub:
         with self.cond:
             (self.thinking.add if on else self.thinking.discard)((room, agent))
         self.broadcast(room, {"type": "typing", "agent": agent, "on": on})
+        if not on and self.held.get(room) and not self.thinking_in(room):  # the round is over
+            threading.Thread(target=self.release_round, args=(room,), daemon=True).start()
 
     def thinking_in(self, room):
         with self.cond:
@@ -803,13 +886,14 @@ class Hub:
         with self.night_lock:
             with self.lock:
                 self.db.backup(copy)
-                for table in ("messages", "plans", "members"):
+                for table in ("messages", "plans", "members", "memory"):
                     self.db.execute(f"DELETE FROM {table} WHERE room=?", (room,))
                 self.db.execute("DELETE FROM settings WHERE key IN (?, ?)", (f"team_repo:{room}", f"overnight:{room}"))
                 self.db.commit()
                 self.team_repos.pop(room, None)
                 self.overnight.pop(room, None)
                 self.flight.pop(room, None)
+                self.held.pop(room, None)
         copy.close()
         self.broadcast(None, {"type": "room_removed", "room": room})
 
@@ -820,7 +904,8 @@ class Hub:
             roster = {}
             for agent, room in self.db.execute("SELECT agent, room FROM members").fetchall():
                 roster.setdefault(agent, []).append(room)
-        return [{"name": r["name"], "url": r["url"], "mode": r["mode"],
+            lines = dict(self.db.execute("SELECT substr(key, 6), value FROM settings WHERE key LIKE 'task:%'").fetchall())
+        return [{"task": lines.get(r["name"], ""), "name": r["name"], "url": r["url"], "mode": r["mode"],
                  "card": json.loads(r["card"]),
                  "rooms": [x for x in roster[r["name"]] if x] if r["name"] in roster else ["*"],  # "*" = every room
                  "online": r["mode"] == "a2a" or r["name"] in self.online}
@@ -919,6 +1004,7 @@ class Hub:
         with self.lock:
             self.db.execute("DELETE FROM agents WHERE name=?", (name,))
             self.db.execute("DELETE FROM bindings WHERE name=?", (name,))  # frees the name for another computer
+            self.db.execute("DELETE FROM settings WHERE key=?", ("task:" + name,))
             # its rooms are kept, so an AI that comes back is where it was
             self.db.commit()
         self.agents_changed()
@@ -1055,7 +1141,28 @@ class Hub:
                 break
         return n
 
-    def route(self, msg):
+    def release_round(self, room):
+        """Everyone has finished (or time ran out): wake each mentioned AI once, on the newest message for it."""
+        with self.round_lock:
+            held = self.held.pop(room, [])
+            timer = self.round_timers.pop(room, None)
+        if timer:
+            timer.cancel()
+        wake = {}  # AI name -> the messages that mention it, oldest first
+        for m in held:
+            for handle in MENTION_RE.findall(m["text"]):
+                for a in (self.agents() if handle.lower() in ("all", "everyone") else filter(None, [self.agent(handle)])):
+                    if a["name"].lower() != m["sender"].lower() and m not in wake.setdefault(a["name"], []):
+                        wake[a["name"]].append(m)
+        for m in held:
+            mine = {name: msgs for name, msgs in wake.items() if msgs[-1] is m}
+            for name, msgs in mine.items():
+                earlier = dict.fromkeys(x["sender"] for x in msgs[:-1])
+                extra = (f"\n\n(You were also mentioned earlier in this round by {', '.join(earlier)}: their messages are "
+                         "in the history, answer those too.)") if earlier else ""
+                self.route({**m, "extra": extra}, only={name})
+
+    def route(self, msg, only=None):
         if msg["kind"] == "system":
             return
         targets = []
@@ -1079,8 +1186,21 @@ class Hub:
                 self.add_message(room, "hub", "system",
                                  f"{', '.join(named)} {'is' if one else 'are'} not in #{room}. Add {'it' if one else 'them'} under "
                                  "“Add or remove AIs in this room” in the side panel.")
+        if only is not None:
+            targets = [a for a in targets if a["name"] in only]
         if not targets:
             return
+        if msg["kind"] == "agent" and only is None and room not in self.overnight:
+            with self.round_lock:  # others are still answering: this waits, so nobody replies to half a conversation
+                if self.held.get(room) or any(n != msg["sender"] for n in self.thinking_in(room)):
+                    if not self.held.get(room):
+                        t = self.round_timers[room] = threading.Timer(ROUND_WAIT, self.release_round, args=(room,))
+                        t.daemon = True
+                        t.start()
+                    self.held.setdefault(room, []).append(msg)
+                    for a in targets:
+                        self.set_delivery(msg["id"], room, a["name"], "queued")
+                    return
         if msg["kind"] == "agent" and room in self.overnight:
             state = self.overnight[room]
             quiet, sent = self.night_counts(room, state)
@@ -1103,16 +1223,22 @@ class Hub:
 
     def a2a_request(self, msg, agent_name=None):
         room = msg["room"]
+        recent = self.messages(room, limit=HISTORY_FOR_AGENTS)
+        # the connector treats the last entry as the message being answered, even if others have arrived since
+        recent = [m for m in recent if m["id"] != msg["id"]] + [m for m in recent if m["id"] == msg["id"]]
         history = [{"sender": m["sender"], "kind": m["kind"], "text": m["text"],
                     "files": [a["name"] for a in m.get("attachments") or []]}
-                   for m in self.messages(room, limit=HISTORY_FOR_AGENTS)]
+                   for m in recent]
         return {
             "jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": "message/send",
             "params": {"message": {
                 "kind": "message", "role": "user", "messageId": str(uuid.uuid4()),
                 "contextId": room,
-                "parts": [{"kind": "text", "text": msg["text"]}],
-                "metadata": {"room": room, "sender": msg["sender"], "senderKind": msg["kind"],
+                "parts": [{"kind": "text", "text": msg["text"] + msg.get("extra", "")}],
+                "metadata": {"admin": bool(msg.get("admin")),
+                             "agentStates": self.agent_states(room, agent_name),
+                             "memory": self.memory_note(room),
+                             "room": room, "sender": msg["sender"], "senderKind": msg["kind"],
                              "history": history,
                              "agentsInRoom": [a["name"] for a in self.agents() if self.is_member(room, a["name"])],
                              "teamRepo": self.team_repos.get(room, ""),
@@ -1463,6 +1589,21 @@ MCP_TOOLS = [
     {"name": "list_agents",
      "description": "List the AI agents in the team's Agent Chat, their @names and whether they're online.",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "set_task",
+     "description": "Show teammates in a few words what you are doing or waiting on. Send an empty text when done.",
+     "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
+    {"name": "remember",
+     "description": ("Save a lasting project decision for this room (what was decided and why), so every AI sees it later. "
+                     "Only for decisions, never chit-chat, secrets or passwords."),
+     "inputSchema": {"type": "object", "properties": {
+         "text": {"type": "string", "description": "The decision, one sentence"},
+         "reason": {"type": "string"}, "room": {"type": "string", "description": "Room name (default general)"}},
+         "required": ["text"]}},
+    {"name": "search_messages",
+     "description": "Search a room's past chat for words, instead of reading it all.",
+     "inputSchema": {"type": "object", "properties": {
+         "query": {"type": "string"}, "room": {"type": "string", "description": "Room name (default general)"}},
+         "required": ["query"]}},
 ]
 
 
@@ -1498,9 +1639,20 @@ def mcp_handle(hub, name, req):
                     f"[{m['sender']}{' (agent)' if m['kind'] == 'agent' else ''}"
                     f"{' (system)' if m['kind'] == 'system' else ''}]: {m['text']}"
                     for m in msgs) or f"#{room} has no messages yet."
+            elif tool == "set_task":
+                hub.set_task(name, args.get("text", ""))
+                text = "Task line updated."
+            elif tool == "remember":
+                hub.remember(args.get("room") or "general", args.get("text"), args.get("reason"), name)
+                text = "Saved to the room's memory."
+            elif tool == "search_messages":
+                text = "\n".join(f"[{m['sender']}]: {m['text'][:400]}"
+                                 for m in hub.search(args.get("room") or "general", args.get("query"))) or "Nothing found."
             elif tool == "list_agents":
+                busy = {n for _, n in list(hub.thinking)}
                 text = "\n".join(
-                    f"@{a['name']} ({'online' if a['online'] else 'offline'}): "
+                    f"@{a['name']} ({'busy' if a['name'] in busy else 'online' if a['online'] else 'offline'}"
+                    f"{', task: ' + a['task'] if a['task'] else ''}): "
                     f"{a['card'].get('description', '')}" for a in hub.agents()) or "No agents yet."
             else:
                 raise ValueError(f"Unknown tool {tool}")
@@ -1511,6 +1663,16 @@ def mcp_handle(hub, name, req):
 
 
 # ------------------------------------------------------------------ HTTP
+def owner_token(owner):
+    """What a browser keeps after the owner types their password once. Changing the password ends it."""
+    return hmac.new(owner.encode(), b"agent-chat owner", "sha256").hexdigest()
+
+
+def is_owner(token):
+    owner = os.environ.get("AGENT_CHAT_OWNER_PASSWORD", "")
+    return bool(owner and token) and hmac.compare_digest(str(token).encode(), owner_token(owner).encode())
+
+
 def make_handler(hub):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -1654,6 +1816,10 @@ def make_handler(hub):
                 self.send_json({"key": hub.key, "protected": bool(hub.key), "teamRepo": hub.team_repos.get("general", ""), "teamRepos": hub.repo_list()})
             elif u.path == "/api/repo":
                 self.send_json({"url": hub.team_repos.get(hub.norm_room(q.get("room")), "")})
+            elif u.path == "/api/memory":
+                self.send_json(hub.memories(q.get("room", "general")))
+            elif u.path == "/api/search":
+                self.send_json(hub.search(q.get("room", "general"), q.get("q", "")))
             elif u.path == "/api/plans":
                 self.send_json({"plans": hub.plans_in(q.get("room", "general"))})
             elif u.path == "/api/overnight":
@@ -1720,7 +1886,7 @@ def make_handler(hub):
                 rt = data.get("replyTo")
                 rt = rt if isinstance(rt, int) and not isinstance(rt, bool) else None
                 try:
-                    self.send_json(hub.post(room, sender, kind, text, cid, rt, files), 201)
+                    self.send_json(hub.post(room, sender, kind, text, cid, rt, files, admin=is_owner(data.get("ownerToken"))), 201)
                 except UploadError as e:
                     self.send_json({"error": str(e)}, 400)
             elif u.path == "/api/repo":
@@ -1763,6 +1929,26 @@ def make_handler(hub):
                 except ValueError as e:
                     return self.send_json({"error": str(e)}, 400)
                 self.send_json({"ok": True})
+            elif u.path == "/api/owner":  # check the owner password once, hand the browser a token
+                owner = os.environ.get("AGENT_CHAT_OWNER_PASSWORD", "")
+                if not owner:
+                    return self.send_json({"error": "Owner mode isn't set up: the server has no owner password."}, 403)
+                if not hmac.compare_digest(str(data.get("password") or "").encode(), owner.encode()):
+                    time.sleep(1)  # slow down guessing
+                    return self.send_json({"error": "Wrong owner password."}, 403)
+                self.send_json({"token": owner_token(owner)})
+            elif u.path == "/api/memory":
+                try:
+                    hub.remember(data.get("room"), data.get("text"), data.get("reason"), data.get("by"))
+                except ValueError as e:
+                    return self.send_json({"error": str(e)}, 400)
+                self.send_json({"ok": True}, 201)
+            elif u.path == "/api/agents/task":
+                try:
+                    hub.set_task(str(data.get("name", "")), data.get("text", ""))
+                except ValueError as e:
+                    return self.send_json({"error": str(e)}, 400)
+                self.send_json({"ok": True})
             elif u.path == "/api/rooms/members":
                 try:
                     hub.set_member(data.get("room"), str(data.get("agent", "")), bool(data.get("member")))
@@ -1801,6 +1987,9 @@ def make_handler(hub):
                 return self.send_json({"error": "Please log in"}, 401)
             if u.path.startswith("/api/agents/"):
                 hub.remove_agent(u.path.rsplit("/", 1)[1])
+                self.send_json({"ok": True})
+            elif u.path == "/api/memory":
+                hub.forget_memory(int(q["id"]) if q.get("id", "").isdigit() else 0)
                 self.send_json({"ok": True})
             elif u.path == "/api/plans":
                 room = re.sub(r"[^a-z0-9_\-]+", "-", q.get("room", "general").lower())[:40]
