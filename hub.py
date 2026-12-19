@@ -1155,7 +1155,7 @@ class Hub:
             return reply  # already @mentioned, so the normal path wakes them
         room = reply["room"]
         before = [m for m in self.messages(room, limit=60) if m["sender"] == reply["sender"] and m["kind"] == "agent" and m["id"] != reply["id"]]
-        if before and difflib.SequenceMatcher(None, before[-1]["text"].lower(), reply["text"].lower()).ratio() >= 0.9:
+        if before and difflib.SequenceMatcher(None, before[-1]["text"].lower(), reply["text"].lower()).ratio() >= 0.95:
             self.add_message(room, "hub", "system", f"{reply['sender']} repeated itself, so the chat didn't wake {asker} again.")
             return reply
         now = time.time()

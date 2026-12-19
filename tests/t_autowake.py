@@ -56,6 +56,16 @@ time.sleep(4)
 check("a status line wakes nobody", not any(n == "ana" for n, t in asked), str(asked)[:200])
 check("a status line is shown without its marker", any(m["text"] == "Checking the repo now." for m in h.messages("r5", limit=20)))
 
+# 2c. an answer that only differs in one sentence is not a repeat, so the asker is still woken
+base = "Here is a longer answer about the plan: " + " ".join(f"point {i} about the schedule and the people" for i in range(6)) + "."
+brain["bo"] = lambda n, t: base if "near" not in t else base.replace("point 3 about the schedule and the people", "a new point three about budgets and travel")
+asked.clear()
+h.post("r6", "ana", "agent", "@bo first")
+time.sleep(3)
+h.post("r6", "ana", "agent", "@bo near")
+time.sleep(4)
+check("a near-identical answer is not blocked", sum(1 for n, t in asked if n == "ana" and "Automatic reply" in t) >= 2, str(asked)[:200])
+
 # 3. "nothing to add" is said in the room
 brain["bo"] = lambda n, t: "[no reply]"
 h.post("r3", "ana", "agent", "@bo quick question")
