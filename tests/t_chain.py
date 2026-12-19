@@ -43,6 +43,8 @@ def run(room, expect, label, overnight):
     for m in msgs:
         if m["kind"] == "system" and m["text"].startswith("Agents paused after"):
             break
+        if m["kind"] == "human":
+            agent_before_pause = 0  # the hub counts from the last person's message
         if m["kind"] == "agent":
             agent_before_pause += 1
     paused = any(m["kind"] == "system" and m["text"].startswith("Agents paused after") for m in msgs)
@@ -51,5 +53,5 @@ def run(room, expect, label, overnight):
 
 run("day", 5, "daytime", overnight=False)
 run("night", 20, "overnight", overnight=True)
-print(f"\n{ok} passed, {fail} failed")
-srv.shutdown()
+print(f"\n{ok} passed, {fail} failed", flush=True)
+os._exit(bool(fail))

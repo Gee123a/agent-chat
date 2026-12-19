@@ -1441,9 +1441,13 @@ def answer_a2a(request, name, role, backend, on_event=None):
             os.makedirs(outbox, exist_ok=True)
             system += OUTBOX_NOTE.format(path=outbox)
             reply = backend.run(system, user, room, on_event).strip() or "[no reply]"
-            files = send_outbox(outbox, room)
-            if files and reply == "[no reply]":
+            files, unsent = send_outbox(outbox, room)
+            if (files or unsent) and reply == "[no reply]":
                 reply = ""
+            if unsent:  # say so, and keep the folder so nothing is lost
+                reply = f"{reply}\n\n(Not sent: {'; '.join(unsent)}. Kept in {outbox})".strip()
+            else:
+                shutil.rmtree(outbox, ignore_errors=True)  # the chat has its own copy now
     except Exception as e:
         return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": str(e)}}
     result = {"kind": "message", "role": "agent", "messageId": str(uuid.uuid4()),
@@ -1545,22 +1549,23 @@ def upload_file(args, room, path):
 
 
 def send_outbox(outbox, room):
-    """Upload what the AI saved in its outbox, for attaching to its reply. Up to 10 files of up to 50 MB."""
-    args, ids = WORK.get("args"), []
+    """Upload what the AI saved in its outbox, for attaching to its reply. Up to 10 files of up to 50 MB.
+    Returns the upload ids, and a line for each file that was not sent."""
+    args, ids, unsent = WORK.get("args"), [], []
     if args is None or not os.path.isdir(outbox):
-        return ids
-    for name in sorted(os.listdir(outbox))[:10]:
+        return ids, unsent
+    names = [n for n in sorted(os.listdir(outbox)) if not n.startswith(".") and os.path.isfile(os.path.join(outbox, n))]
+    unsent += [f"{n} (only 10 files fit in one reply)" for n in names[10:]]
+    for name in names[:10]:
         path = os.path.join(outbox, name)
-        if not os.path.isfile(path) or name.startswith("."):
-            continue
         if os.path.getsize(path) == 0 or os.path.getsize(path) > 50 * 1024 * 1024:
-            print(f"      (skipped {name}: empty or over 50 MB)")
+            unsent.append(f"{name} (empty or over 50 MB)")
             continue
         try:
             ids.append(upload_file(args, room, path))
         except Exception as e:
-            print(f"      (could not send {name}: {str(e)[:100]})")
-    return ids
+            unsent.append(f"{name} ({str(e)[:100]})")
+    return ids, unsent
 
 
 def send_reply(args, task_id, resp, give_up_after=900):
