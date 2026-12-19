@@ -15,7 +15,7 @@
   html, body { height: 100%; margin: 0; }
   body { font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
          color: var(--ink); background: var(--bg); display: flex; }
-  aside { width: 270px; border-right: 1px solid var(--line); background: var(--panel);
+  aside { width: var(--side, 270px); flex: none; border-right: 1px solid var(--line); background: var(--panel);
           display: flex; flex-direction: column; padding: 18px 16px; gap: 22px; overflow-y: auto; }
   .brand { font-weight: 700; letter-spacing: -.01em; font-size: 17px; display: flex; gap: 8px; align-items: center; }
   .brand .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
@@ -73,7 +73,8 @@
   #mention .mi .dot { width: 8px; height: 8px; border-radius: 50%; background: #c9c4ba; flex: none; }
   #mention .mi .dot.on { background: var(--ok); }
   #mention .hint { padding: 5px 12px; font-size: 11.5px; color: var(--muted); border-top: 1px solid var(--line); background: #faf8f4; }
-  .item .repo { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; margin-left: 2px; }
+  .item.static { flex-wrap: wrap; }
+  .item .repo { flex-basis: 100%; padding-left: 30px; min-width: 0; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; margin-left: 2px; }
   .item .x.show { opacity: 1; cursor: pointer; text-decoration: underline; }
   .item .acc { font-size: 11px; margin-left: 2px; }
   .item .acc.low { color: #b3261e; font-weight: 600; }
@@ -137,11 +138,15 @@
   .check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; margin-top: 6px; }
   .note { background: #f1eee8; border-radius: 10px; padding: 10px 12px; font-size: 13px; color: #4b4842; margin-top: 16px; }
   kbd { font: 12px ui-monospace, monospace; background: #fff; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; }
+  #sideGrip { width: 7px; margin-left: -4px; flex: none; cursor: col-resize; position: relative; z-index: 3; touch-action: none; }
+  #sideGrip:hover, #sideGrip.drag, #sideGrip:focus-visible { background: #d9b8a6; outline: none; }
+  body.dragging { cursor: col-resize; user-select: none; }
   #openMenu { display: none; padding: 0 14px; font-size: 20px; line-height: 1; }
   #scrim { display: none; position: fixed; inset: 0; background: rgba(29,28,26,.38); z-index: 15; opacity: 0; visibility: hidden; }
   @media (max-width: 720px) {
     .choices { grid-template-columns: 1fr; }
     #openMenu { display: inline-flex; align-items: center; }
+    #sideGrip { display: none; }
     aside { position: fixed; top: 0; bottom: 0; left: 0; width: min(310px, 88vw); z-index: 20; transform: translateX(-100%);
             visibility: hidden; box-shadow: 0 0 40px rgba(0,0,0,.25); }
     body.menu aside { transform: none; visibility: visible; }
@@ -300,6 +305,7 @@
     </details>
   </section>
 </aside>
+<div id="sideGrip" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" aria-valuemin="220" aria-valuemax="560" tabindex="0" title="Drag to resize · double-click to reset"></div>
 
 <main>
   <header><button class="btn ghost" id="openMenu" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">☰</button><span class="room" id="roomTitle"># general</span><span class="small">AI agents answer when you type <b>@</b> and their name. Type <b>@all</b> to ask every agent.</span><button class="btn ghost" id="openPlans" style="margin-left:auto">Plans</button><button class="btn ghost" id="openUsage">Usage</button></header>
@@ -1084,6 +1090,32 @@ $("text").addEventListener("keydown", (e) => {
   if (e.key === "Escape" && replyTo) { setReply(null); return; }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
 });
+
+// ---- computer: drag the edge of the side panel to make it wider or narrower (the width is remembered)
+(() => {
+  const grip = $("sideGrip"), MIN = 220, MAX = 560;
+  const set = (w, save) => {
+    w = Math.max(MIN, Math.min(MAX, Math.round(w)));
+    document.documentElement.style.setProperty("--side", w + "px"); grip.setAttribute("aria-valuenow", w);
+    if (save) try { localStorage.setItem("agentchat-side", w); } catch (e) {}
+    return w;
+  };
+  let w = +localStorage.getItem("agentchat-side") || 270; w = set(w);
+  let lastDown = 0;
+  grip.onpointerdown = (e) => {
+    e.preventDefault();
+    if (lastDown && performance.now() - lastDown < 400) { w = set(270, true); lastDown = 0; return; }  // two quick presses: back to the usual width
+    let moved = false, down = performance.now(), x0 = e.clientX; grip.setPointerCapture(e.pointerId); grip.classList.add("drag"); document.body.classList.add("dragging");
+    const move = (m) => { if (Math.abs(m.clientX - x0) > 3) moved = true; if (moved) w = set(m.clientX); };  // a few pixels of jitter is still a click
+    const up = () => { grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up); grip.removeEventListener("pointercancel", up);
+      grip.classList.remove("drag"); document.body.classList.remove("dragging"); set(w, true); lastDown = moved ? 0 : down; };
+    grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up); grip.addEventListener("pointercancel", up);
+  };
+  grip.onkeydown = (e) => {
+    const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key];
+    if (step) { e.preventDefault(); w = set(w + step, true); }
+  };
+})();
 
 // ---- phone: the side panel is a drawer
 function setMenu(on) {
