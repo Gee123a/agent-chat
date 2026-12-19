@@ -318,6 +318,7 @@
     <div id="mention" hidden></div>
     <button class="btn ghost" type="button" id="attachBtn" aria-label="Attach photos, videos, audio or files" title="Attach photos, videos, audio or files">📎</button>
     <input type="file" id="fileIn" multiple hidden>
+    <button class="btn ghost" type="button" id="micBtn" aria-label="Hold to dictate" title="Hold to dictate. Right-click to switch English / Indonesian.">🎤</button>
     <textarea id="text" rows="1" placeholder="Write a message…"></textarea>
     <button class="btn" type="submit">Send</button>
   </form>
@@ -1090,6 +1091,46 @@ $("text").addEventListener("keydown", (e) => {
   if (e.key === "Escape" && replyTo) { setReply(null); return; }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
 });
+
+// ---- dictation: hold the mic to speak into the message box. It never sends by itself.
+(() => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const btn = $("micBtn");
+  if (!SR) { btn.hidden = true; return; }
+  document.head.insertAdjacentHTML("beforeend", "<style>#micBtn.on{background:#e5484d;color:#fff}</style>");
+  const lang = () => { try { return localStorage.getItem("agentchat-dict-lang") || "en-US"; } catch (e) { return "en-US"; } };
+  const label = () => { btn.title = "Hold to dictate (" + lang() + "). Right-click to switch English / Indonesian."; };
+  label();
+  btn.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    try { localStorage.setItem("agentchat-dict-lang", lang() === "en-US" ? "id-ID" : "en-US"); } catch (err) {}
+    label();
+  });
+  let rec = null, base = "";
+  const field = $("text");
+  const start = (e) => {
+    e.preventDefault();
+    if (rec) return;
+    rec = new SR();
+    rec.lang = lang(); rec.continuous = true; rec.interimResults = true;
+    base = field.value ? field.value.replace(/\s*$/, " ") : "";
+    rec.onresult = (ev) => {
+      let said = "";
+      for (let i = 0; i < ev.results.length; i++) said += ev.results[i][0].transcript;
+      field.value = (base + said).replace(/^\s+/, "");
+      field.dispatchEvent(new Event("input"));
+    };
+    const done = () => { rec = null; btn.classList.remove("on"); };
+    rec.onend = done; rec.onerror = done;
+    btn.classList.add("on");
+    try { rec.start(); } catch (err) { done(); }
+  };
+  const stop = () => { if (rec) rec.stop(); };
+  btn.addEventListener("pointerdown", start);
+  btn.addEventListener("pointerup", stop);
+  btn.addEventListener("pointerleave", stop);
+  btn.addEventListener("pointercancel", stop);
+})();
 
 // ---- computer: drag the edge of the side panel to make it wider or narrower (the width is remembered)
 (() => {
