@@ -583,6 +583,8 @@ PLAN_NOTE = "\n\nBefore you use any tool, first write one short sentence saying 
 
 def post_plan(args, room, text):
     text = text.strip()
+    if text.startswith("[status]"):
+        text = text[len("[status]"):].strip()  # the marker only tells the hub not to wake anyone
     if text:
         post(args, "/api/messages", {"sender": args.name, "kind": "agent", "room": room, "text": text[:2000]})
 
