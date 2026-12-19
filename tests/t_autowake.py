@@ -84,5 +84,16 @@ asked.clear()
 h.post("r4", "ana", "agent", "@bo carry on please")
 check("a person's message starts it again", wait_for(lambda: any(n == "bo" for n, t in asked)))
 
+# 6. the hourly limit survives a restart of the chat
+msg = {"sender": "ana", "kind": "agent", "text": "a question", "room": "r7", "id": 1}
+reply = {"sender": "bo", "kind": "agent", "text": "an answer that names nobody", "room": "r7", "id": 2, "quote": None}
+with h.lock:
+    h.db.executemany("INSERT INTO auto_wakes(room, ts) VALUES(?, ?)", [("r7", time.time())] * hub.ROOM_WAKES_PER_HOUR)
+    h.db.commit()
+check("a full hour blocks the automatic wake", h.auto_route(msg, reply) is reply)
+h2 = hub.Hub(f"{tmp}/a.db", 5, "")
+check("the limit still holds after a restart", h2.auto_route(msg, reply) is reply)
+check("another room is not affected", h2.auto_route(dict(msg, room="r8"), dict(reply, room="r8")) is not reply)
+
 print(f"\n{ok} passed, {fail} failed")
 srv.shutdown()

@@ -197,7 +197,8 @@ class Hub:
         self.activity = {}                  # (room, agent) -> last time it showed signs of life
         self.offline_since = {}             # agent name -> when it was first seen offline
         self.max_agent_turns = max_agent_turns
-        self.auto_wakes = {}  # room -> times of recent automatic wake-ups
+        self.db.execute("CREATE TABLE IF NOT EXISTS auto_wakes(room TEXT NOT NULL, ts REAL NOT NULL)")  # automatic wake-ups, so a restart keeps the hourly count
+        self.db.commit()
         self.password = password
         self.key = team_key(password) if password else ""
         self.events = []           # recent (seq, room, event) for browsers
@@ -1159,14 +1160,15 @@ class Hub:
             self.add_message(room, "hub", "system", f"{reply['sender']} repeated itself, so the chat didn't wake {asker} again.")
             return reply
         now = time.time()
-        recent = [t for t in self.auto_wakes.get(room, []) if now - t < 3600]
-        if len(recent) >= ROOM_WAKES_PER_HOUR:
+        with self.lock:
+            used = self.db.execute("SELECT COUNT(*) FROM auto_wakes WHERE room=? AND ts>?", (room, now - 3600)).fetchone()[0]
+            if used < ROOM_WAKES_PER_HOUR:
+                self.db.execute("INSERT INTO auto_wakes(room, ts) VALUES(?, ?)", (room, now))
+                self.db.commit()
+        if used >= ROOM_WAKES_PER_HOUR:
             if not any(m["kind"] == "system" and m["text"].startswith("Room wake limit") for m in self.messages(room, limit=3)):
                 self.add_message(room, "hub", "system", f"Room wake limit reached ({ROOM_WAKES_PER_HOUR} automatic wake-ups an hour). Automatic replies wait until it clears.")
-            self.auto_wakes[room] = recent
             return reply
-        recent.append(now)
-        self.auto_wakes[room] = recent
         return {**reply, "text": f"@{asker} {reply['text']}",
                 "extra": f"\n\n(Automatic reply: {reply['sender']} answered your question. Your question was: {msg['text'][:500]})"}
 
