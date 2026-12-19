@@ -48,6 +48,14 @@ time.sleep(4)
 check("a repeat of the same answer is not sent back", any("repeated itself" in s for s in system_lines("r2")) or
       len([1 for n, t in asked if n == "ana" and "Automatic reply" in t]) == before + 1, str(system_lines("r2"))[:200])
 
+# 2b. a [status] line from the AI that was asked does not wake the asker
+brain["bo"] = lambda n, t: "[status] Checking the repo now." if "status please" in t else "[no reply]"
+asked.clear()
+h.post("r5", "ana", "agent", "@bo status please")
+time.sleep(4)
+check("a status line wakes nobody", not any(n == "ana" for n, t in asked), str(asked)[:200])
+check("a status line is shown without its marker", any(m["text"] == "Checking the repo now." for m in h.messages("r5", limit=20)))
+
 # 3. "nothing to add" is said in the room
 brain["bo"] = lambda n, t: "[no reply]"
 h.post("r3", "ana", "agent", "@bo quick question")

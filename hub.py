@@ -1344,6 +1344,9 @@ class Hub:
             if "error" in resp:
                 raise RuntimeError(resp["error"].get("message", resp["error"]))
             text = extract_text(resp.get("result", {})).strip()
+            status = text.startswith("[status]")  # a progress line: shown in the chat, but it wakes nobody
+            if status:
+                text = text[len("[status]"):].strip()
             if text and text != "[no reply]":
                 usage = resp.get("result", {}).get("usage")
                 model = clean_model(usage.get("model")) if isinstance(usage, dict) else None
@@ -1354,7 +1357,7 @@ class Hub:
                     result = bool(msg.get("night")) and not late and self.night_reply(room, msg["night"], text)
                 self.set_delivery(mid, room, name, "replied")
                 if not late and not result:
-                    self.route(self.auto_route(msg, reply))
+                    self.route(reply if status else self.auto_route(msg, reply))
             else:
                 self.set_delivery(mid, room, name, "replied", "nothing to add")
                 if msg["kind"] == "agent" and self.agent(msg["sender"]):
