@@ -237,6 +237,9 @@ class Hub:
                     self.team_repos.setdefault(k.split(":", 1)[1] if ":" in k else "general", v)
             self.overnight = {k.split(":", 1)[1]: json.loads(v) for k, v in
                               self.db.execute("SELECT key, value FROM settings WHERE key LIKE 'overnight:%'").fetchall()}
+            self.paused = {k.split(":", 1)[1] for k, in  # rooms where a person told the AIs to stop talking to each other
+                           self.db.execute("SELECT key FROM settings WHERE key LIKE 'paused:%'").fetchall()}
+            self.resumed = {}  # room -> the last message when a person pressed Resume: the AI streak counts from there
             for room in [r for r, st in self.overnight.items() if "steps" not in st]:  # saved by the first version: drop it
                 del self.overnight[room]
                 self.db.execute("DELETE FROM settings WHERE key=?", (f"overnight:{room}",))
@@ -476,6 +479,7 @@ class Hub:
             if len(ready) < len(steps):
                 bad = ", ".join(str(s["n"]) for s in steps if s["n"] not in ready)
                 raise ValueError(f"Step {bad} can never start: it waits for a step that doesn't exist, or the steps wait for each other.")
+            self.set_paused(room, False, by)  # overnight mode is the AIs working together
             now, last = time.time(), self.last_id(room)
             hours = min(hours, 24)
             self._night_save(room, {"title": master["title"], "until": now + hours * 3600, "max": max(0, max_messages),
@@ -761,7 +765,7 @@ class Hub:
         with self.lock:
             rows = self.db.execute("SELECT * FROM plans WHERE scope != 'master'").fetchall()
         for r in rows:
-            if r["room"] in self.overnight:  # overnight does its own chasing
+            if r["room"] in self.overnight or r["room"] in self.paused:  # overnight does its own chasing
                 continue
             v = self.plan_view(r, now)
             if not v["agent"]:
@@ -898,14 +902,16 @@ class Hub:
         with self.night_lock:
             with self.lock:
                 self.db.backup(copy)
-                for table in ("messages", "plans", "members", "memory"):
+                for table in ("messages", "plans", "members", "memory", "auto_wakes"):
                     self.db.execute(f"DELETE FROM {table} WHERE room=?", (room,))
-                self.db.execute("DELETE FROM settings WHERE key IN (?, ?)", (f"team_repo:{room}", f"overnight:{room}"))
+                self.db.execute("DELETE FROM settings WHERE key IN (?, ?, ?)", (f"team_repo:{room}", f"overnight:{room}", f"paused:{room}"))
                 self.db.commit()
                 self.team_repos.pop(room, None)
                 self.overnight.pop(room, None)
                 self.flight.pop(room, None)
                 self.held.pop(room, None)
+                self.paused.discard(room)
+                self.resumed.pop(room, None)
         copy.close()
         self.broadcast(None, {"type": "room_removed", "room": room})
 
@@ -1144,9 +1150,50 @@ class Hub:
                 self.cond.wait(left)
 
     # ---------------------------------------------------------- routing
+    def set_paused(self, room, on, by):
+        """A person stops the AIs from talking to each other, or lets them carry on. People are still answered."""
+        if on and room in self.overnight:
+            raise ValueError("Overnight mode is running here. Stop it under Plans instead.")
+        with self.round_lock:
+            if on == (room in self.paused):
+                return
+            (self.paused.add if on else self.paused.discard)(room)
+            timer = self.round_timers.pop(room, None)
+        if timer:
+            timer.cancel()
+        with self.lock:
+            if on:
+                self.db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (f"paused:{room}", by))
+            else:
+                self.db.execute("DELETE FROM settings WHERE key=?", (f"paused:{room}",))
+            self.db.commit()
+        if on:
+            self.add_message(room, "hub", "system", f"{by} paused the AIs. They still answer people, but not each other, until someone presses Resume.")
+        else:
+            self.resumed[room] = self.last_id(room)
+            self.add_message(room, "hub", "system", f"{by} let the AIs carry on.")
+            with self.round_lock:
+                wait = bool(self.held.get(room) and self.thinking_in(room))
+                if wait:  # someone is still answering: the end of the round releases them, or this does
+                    t = self.round_timers[room] = threading.Timer(ROUND_WAIT, self.release_round, args=(room,))
+                    t.daemon = True
+                    t.start()
+            if not wait:
+                self.release_round(room)
+
+    def room_files(self, room, limit=200):
+        """The files shared in a room, newest first. Files that were cleared away are left out."""
+        with self.lock:
+            rows = self.db.execute("SELECT id, sender, ts, attachments FROM messages WHERE room=? AND attachments IS NOT NULL "
+                                   "ORDER BY id DESC LIMIT ?", (room, limit)).fetchall()
+        return [{**{k: a.get(k) for k in ("id", "name", "size", "type")}, "sender": r["sender"], "ts": r["ts"], "msg": r["id"]}
+                for r in rows for a in self._atts(r["attachments"]) if not a["gone"]][:limit]
+
     def agent_streak(self, room):
-        n = 0
+        n, since = 0, self.resumed.get(room, 0)
         for m in reversed(self.messages(room, limit=100)):
+            if m["id"] <= since:
+                break
             if m["kind"] == "agent":
                 n += 1
             elif m["kind"] == "human":
@@ -1183,6 +1230,8 @@ class Hub:
     def release_round(self, room):
         """Everyone has finished (or time ran out): wake each mentioned AI once, on the newest message for it."""
         with self.round_lock:
+            if room in self.paused:
+                return  # kept until someone presses Resume
             held = self.held.pop(room, [])
             timer = self.round_timers.pop(room, None)
         if timer:
@@ -1231,8 +1280,9 @@ class Hub:
             return
         if msg["kind"] == "agent" and only is None and room not in self.overnight:
             with self.round_lock:  # others are still answering: this waits, so nobody replies to half a conversation
-                if self.held.get(room) or any(n != msg["sender"] for n in self.thinking_in(room)):
-                    if not self.held.get(room):
+                paused = room in self.paused
+                if paused or self.held.get(room) or any(n != msg["sender"] for n in self.thinking_in(room)):
+                    if not paused and room not in self.round_timers:
                         t = self.round_timers[room] = threading.Timer(ROUND_WAIT, self.release_round, args=(room,))
                         t.daemon = True
                         t.start()
@@ -1357,6 +1407,7 @@ class Hub:
             status = text.startswith("[status]")  # a progress line: shown in the chat, but it wakes nobody
             if status:
                 text = text[len("[status]"):].strip()
+                status = "\n" not in text  # with the answer below it, it is an answer and does wake the AI that asked
             files = resp.get("result", {}).get("attachments") or []
             if (text or files) and text != "[no reply]":
                 usage = resp.get("result", {}).get("usage")
@@ -1886,7 +1937,9 @@ def make_handler(hub):
                 room = q.get("room", "general")
                 seq, events = hub.wait_events(room, int(q.get("after", -1)))
                 self.send_json({"seq": seq, "epoch": hub.epoch, "events": events,
-                                "thinking": hub.thinking_in(room)})
+                                "thinking": hub.thinking_in(room), "paused": room in hub.paused})
+            elif u.path == "/api/room-files":
+                self.send_json(hub.room_files(q.get("room", "general")))
             elif u.path == "/api/deliveries":
                 self.send_json(hub.deliveries_in(q.get("room", "general")))
             elif u.path == "/api/agent/poll":
@@ -1966,6 +2019,13 @@ def make_handler(hub):
                 except (ValueError, TypeError, OverflowError) as e:
                     return self.send_json({"error": str(e)}, 400)
                 self.send_json(hub.overnight_view(room))
+            elif u.path == "/api/rooms/pause":
+                try:
+                    hub.set_paused(hub.norm_room(data.get("room")), bool(data.get("paused")),
+                                   str(data.get("sender") or "someone").strip()[:40])
+                except ValueError as e:
+                    return self.send_json({"error": str(e)}, 400)
+                self.send_json({"ok": True})
             elif u.path == "/api/rooms/remove":  # only the owner: the team password is not enough
                 owner = os.environ.get("AGENT_CHAT_OWNER_PASSWORD", "")
                 if not owner:
