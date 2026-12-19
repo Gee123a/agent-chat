@@ -49,7 +49,8 @@ def run(room, expect, label, overnight):
             agent_before_pause += 1
     paused = any(m["kind"] == "system" and m["text"].startswith("Agents paused after") for m in msgs)
     check(f"{label}: the chat pauses", paused, f"agent messages so far {agent_before_pause}")
-    check(f"{label}: about {expect} AI messages before the pause", abs(agent_before_pause - expect) <= 2, f"got {agent_before_pause}")
+    # never early; answers that were already being written when the limit was reached still land
+    check(f"{label}: the pause comes at {expect} AI messages", expect <= agent_before_pause <= expect + 4, f"got {agent_before_pause}")
 
 run("day", 5, "daytime", overnight=False)
 run("night", 20, "overnight", overnight=True)
