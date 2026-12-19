@@ -122,7 +122,7 @@ check("rubbish input is refused, not a crash", api("POST", "/api/overnight", {"h
 
 h.thinking.clear(); ROOM = "day"; asked.clear(); brain.clear(); brain["*"] = lambda n, t: "@bo go" if n == "ana" else "@ana go"
 h.post("day", "Maya", "human", "@ana go"); settle()
-check("without overnight mode the usual limit of 6 still applies", len(asked) == 6, len(asked))
+check("without overnight mode the usual limit of 5 still applies", len(asked) == 5, len(asked))
 h.add_message("day", "ana", "agent", "```plan master\n- [x] one\n```")
 check("and plan blocks still update the master plan by day", h.plans_in("day")[0]["done"] == 1)
 

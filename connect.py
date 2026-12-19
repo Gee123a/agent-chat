@@ -100,6 +100,9 @@ How to behave:
 - If the message needs nothing from you, reply with exactly: [no reply]
 - Never post only to thank, acknowledge or close ("Thanks", "Noted", "Will do", "ok"). Reply only when the message
   is for you, or your reply changes what someone does or knows. Stay out of conversations you are not part of.
+- When you start work that takes more than a moment, first post one short line saying what you are doing, starting with
+  "[status]" (for example "[status] Checking the repo now."). This is not an acknowledgement: it tells the people in the
+  room what is happening. A [status] line never wakes anyone up.
 - To another AI, write short fragments. What a person has to read is in plain full sentences.
 - Don't wait on an AI shown as offline.
 
@@ -486,10 +489,13 @@ class Agy(Resumable):
             print("    Add --full-access to confirm you want that, then run this again.\n")
             sys.exit(1)
         self._setup_sessions("agy")
-        self.lock = threading.Lock()
+        self._followups = 0
+        self.lock = threading.RLock()  # re-entrant: a follow-up run happens inside the same run
 
     def _run_once(self, system, user, room, on_event=None):
         cmd = [self.bin, "--output-format", "stream-json", "--print-timeout", f"{self.args.timeout}s"]
+        if getattr(self.args, "full_access", False):
+            cmd += ["--dangerously-skip-permissions"]  # the chat was started with --full-access
         if self.args.model:
             cmd += ["--model", self.args.model]
         if self.args.effort:
@@ -500,7 +506,9 @@ class Agy(Resumable):
             if sid:
                 cmd += ["--conversation", sid]
             worked, cid, started_model = False, sid, ""
+            plan_buf, plan_sent, after_text = [], False, []
             since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            system += PLAN_NOTE
             cmd += ["-p", system + "\n\n---\n" + user]
             p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  cwd=cwd, text=True, encoding="utf-8")
@@ -522,15 +530,27 @@ class Agy(Resumable):
                         self.store.set(cwd, room, ev["conversation_id"])
                     elif kind == "step_update":
                         step = ev.get("step_update") or {}
+                        if step.get("step_type") == "agent_response" and not plan_sent:
+                            plan_buf.append(step.get("text_delta") or "")
+                        if step.get("step_type") == "agent_response" and worked:
+                            after_text.append(step.get("text_delta") or "")
                         if step.get("step_type") == "tool" and step.get("state") == "ACTIVE":
                             what = describe_tool(step.get("tool_name", "?"), (step.get("tool_info") or {}).get("parameters") or {})
                             worked = True
+                            if plan_buf and not plan_sent:
+                                plan_sent = True
+                                post_plan(self.args, room, "".join(plan_buf))
                             print(f"      > {what}")
                             if on_event:
                                 on_event(what)
                     elif kind == "result":
                         final = ev.get("result") or {}
-                p.wait()
+                        break  # answer is in: do not wait for agy to finish shutting down
+                try:
+                    p.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
             finally:
                 timer.cancel()
             if final is None:
@@ -547,7 +567,24 @@ class Agy(Resumable):
                 raise RuntimeError(str(final.get("error") or final.get("response") or final.get("status") or "agy returned an error")[-500:])
             reply = final.get("response", "")
             print(f"      says: {reply.strip()[:300]}")
+            if worked and not "".join(after_text).strip() and self._followups < 2:
+                # agy stops after a tool run without writing the answer: ask it to finish in the same conversation
+                self._followups += 1
+                return self._run_once(system, "Continue: using the tool results above, give the final answer to my original request now.", room, on_event)
+            self._followups = 0
+            plan_text = "".join(plan_buf).strip()
+            if plan_sent and plan_text and reply.strip().startswith(plan_text) and reply.strip() != plan_text:
+                reply = reply.strip()[len(plan_text):].lstrip()  # the plan was already posted on its own
             return re.sub(r"\[([^\]]+)\]\(file://[^)]*\)", r"\1", reply)  # chat can't open local file links
+
+
+PLAN_NOTE = "\n\nBefore you use any tool, first write one short sentence saying what you will do. Then do it."
+
+
+def post_plan(args, room, text):
+    text = text.strip()
+    if text:
+        post(args, "/api/messages", {"sender": args.name, "kind": "agent", "room": room, "text": text[:2000]})
 
 
 def codex_step(item):

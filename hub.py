@@ -42,6 +42,8 @@ from urllib.parse import parse_qs, urlparse
 ROOT = Path(__file__).parent
 MENTION_RE = re.compile(r"@([A-Za-z0-9_\-]+)")
 HISTORY_FOR_AGENTS = 20
+NIGHT_HOPS = 20  # automatic AI-to-AI wake-ups in a row, overnight (daytime uses --max-agent-turns, default 5)
+ROOM_WAKES_PER_HOUR = 50  # automatic wake-ups per room per hour
 
 # ---- files people attach in the chat (limits can be lowered from the environment, e.g. for tests)
 MAX_UPLOAD = int(os.environ.get("AGENT_CHAT_MAX_UPLOAD", 200 * 1024 * 1024))    # one file
@@ -195,6 +197,8 @@ class Hub:
         self.activity = {}                  # (room, agent) -> last time it showed signs of life
         self.offline_since = {}             # agent name -> when it was first seen offline
         self.max_agent_turns = max_agent_turns
+        self.db.execute("CREATE TABLE IF NOT EXISTS auto_wakes(room TEXT NOT NULL, ts REAL NOT NULL)")  # automatic wake-ups, so a restart keeps the hourly count
+        self.db.commit()
         self.password = password
         self.key = team_key(password) if password else ""
         self.events = []           # recent (seq, room, event) for browsers
@@ -1141,6 +1145,33 @@ class Hub:
                 break
         return n
 
+    def auto_route(self, msg, reply):
+        """An AI answering an AI that asked it something also wakes the asker with the answer. Guards: a mention already
+        covers it, a repeat of the same AI's last answer stops it, and a per-room hourly limit caps it."""
+        import difflib
+        asker = msg["sender"]
+        if msg["kind"] != "agent" or not self.agent(asker) or asker.lower() == reply["sender"].lower():
+            return reply
+        if any(h.lower() == asker.lower() for h in MENTION_RE.findall(reply["text"])):
+            return reply  # already @mentioned, so the normal path wakes them
+        room = reply["room"]
+        before = [m for m in self.messages(room, limit=60) if m["sender"] == reply["sender"] and m["kind"] == "agent" and m["id"] != reply["id"]]
+        if before and difflib.SequenceMatcher(None, before[-1]["text"].lower(), reply["text"].lower()).ratio() >= 0.95:
+            self.add_message(room, "hub", "system", f"{reply['sender']} repeated itself, so the chat didn't wake {asker} again.")
+            return reply
+        now = time.time()
+        with self.lock:
+            used = self.db.execute("SELECT COUNT(*) FROM auto_wakes WHERE room=? AND ts>?", (room, now - 3600)).fetchone()[0]
+            if used < ROOM_WAKES_PER_HOUR:
+                self.db.execute("INSERT INTO auto_wakes(room, ts) VALUES(?, ?)", (room, now))
+                self.db.commit()
+        if used >= ROOM_WAKES_PER_HOUR:
+            if not any(m["kind"] == "system" and m["text"].startswith("Room wake limit") for m in self.messages(room, limit=3)):
+                self.add_message(room, "hub", "system", f"Room wake limit reached ({ROOM_WAKES_PER_HOUR} automatic wake-ups an hour). Automatic replies wait until it clears.")
+            return reply
+        return {**reply, "text": f"@{asker} {reply['text']}",
+                "extra": f"\n\n(Automatic reply: {reply['sender']} answered your question. Your question was: {msg['text'][:500]})"}
+
     def release_round(self, room):
         """Everyone has finished (or time ran out): wake each mentioned AI once, on the newest message for it."""
         with self.round_lock:
@@ -1160,7 +1191,7 @@ class Hub:
                 earlier = dict.fromkeys(x["sender"] for x in msgs[:-1])
                 extra = (f"\n\n(You were also mentioned earlier in this round by {', '.join(earlier)}: their messages are "
                          "in the history, answer those too.)") if earlier else ""
-                self.route({**m, "extra": extra}, only={name})
+                self.route({**m, "extra": m.get("extra", "") + extra}, only={name})
 
     def route(self, msg, only=None):
         if msg["kind"] == "system":
@@ -1206,6 +1237,10 @@ class Hub:
             quiet, sent = self.night_counts(room, state)
             if quiet >= OVERNIGHT_STALL or (state["max"] and sent >= state["max"]):
                 return  # the next overnight tick deals with it
+            if self.agent_streak(room) >= NIGHT_HOPS:
+                if not any(m["kind"] == "system" and m["text"].startswith("Agents paused after") for m in self.messages(room, limit=3)):
+                    self.add_message(room, "hub", "system", f"Agents paused after {NIGHT_HOPS} automatic replies in a row. A person posting in the chat lets them continue.")
+                return
         elif msg["kind"] == "agent" and self.agent_streak(msg["room"]) >= self.max_agent_turns:
             last = self.messages(msg["room"], limit=3)
             if any(m["kind"] == "system" and m["text"].startswith(("Agents paused", "Overnight mode ended")) for m in last):
@@ -1311,6 +1346,9 @@ class Hub:
             if "error" in resp:
                 raise RuntimeError(resp["error"].get("message", resp["error"]))
             text = extract_text(resp.get("result", {})).strip()
+            status = text.startswith("[status]")  # a progress line: shown in the chat, but it wakes nobody
+            if status:
+                text = text[len("[status]"):].strip()
             if text and text != "[no reply]":
                 usage = resp.get("result", {}).get("usage")
                 model = clean_model(usage.get("model")) if isinstance(usage, dict) else None
@@ -1321,9 +1359,11 @@ class Hub:
                     result = bool(msg.get("night")) and not late and self.night_reply(room, msg["night"], text)
                 self.set_delivery(mid, room, name, "replied")
                 if not late and not result:
-                    self.route(reply)
+                    self.route(reply if status else self.auto_route(msg, reply))
             else:
                 self.set_delivery(mid, room, name, "replied", "nothing to add")
+                if msg["kind"] == "agent" and self.agent(msg["sender"]):
+                    self.add_message(room, "hub", "system", f"{name} had nothing to add to {msg['sender']}.")
                 if msg.get("night"):
                     self.night_reply(room, msg["night"], "")
         except Exception as e:
@@ -2076,7 +2116,7 @@ class Server(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
-def serve(port=8000, host="0.0.0.0", db=None, password="", max_agent_turns=6):
+def serve(port=8000, host="0.0.0.0", db=None, password="", max_agent_turns=5):
     hub = Hub(db or str(ROOT / "chat.db"), max_agent_turns, password)
     srv = Server((host, port), make_handler(hub))
     threading.Thread(target=hub.cleanup_uploads, daemon=True).start()

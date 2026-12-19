@@ -194,7 +194,7 @@ def main():
     p.add_argument("--no-tunnel", action="store_true", help="only on this computer / Wi-Fi")
     p.add_argument("--public-url", help="a permanent address you already set up (e.g. Tailscale Funnel); skips the temporary link")
     p.add_argument("--no-browser", action="store_true")
-    p.add_argument("--max-agent-turns", type=int, default=6)
+    p.add_argument("--max-agent-turns", type=int, default=5)
     a = p.parse_args()
 
     print("\n  Agent Chat\n", flush=True)
