@@ -242,7 +242,7 @@
   .achip button { border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 15px; padding: 4px 8px; border-radius: 8px; }
   .achip button:hover { background: #efece6; color: var(--ink); }
   .achip .bar { height: 3px; background: #ece8df; border-radius: 2px; margin-top: 2px; overflow: hidden; } .achip .bar i { display: block; height: 100%; background: var(--accent); }
-  #attachBtn { padding: 8px 12px; font-size: 17px; line-height: 1; }
+  #attachBtn, #micBtn { padding: 8px 12px; font-size: 17px; line-height: 1; }
   main.drop #feed { outline: 3px dashed var(--accent); outline-offset: -8px; background: rgba(194,87,47,.05); }
   .atts { display: flex; flex-direction: column; gap: 6px; }
   .atts img { display: block; max-width: min(100%, 320px); max-height: 260px; border-radius: 8px; background: #efece6; }
@@ -252,8 +252,22 @@
   .msg.mine .atts a.file, .msg.mine .atts .gone { background: rgba(255,255,255,.14); }
   .atts a.file span, .atts .gone span { color: var(--muted); }
   .atts .cap { font-size: 12px; color: var(--muted); }
-  .bubble.onlyfiles { padding: 6px; }
-  @media (pointer: coarse), (max-width: 720px) { .achip button { min-width: 44px; min-height: 44px; } #attachBtn { min-width: 44px; } }
+  .bubble .atts { margin-top: 6px; }
+  .bubble.onlyfiles { padding: 6px; } .bubble.onlyfiles .atts { margin-top: 0; }
+  #filesList { gap: 0; margin-top: 4px; max-height: 320px; overflow-y: auto; }
+  #filesList a { display: block; padding: 6px 8px; border-radius: 8px; color: inherit; text-decoration: none; }
+  #filesList a:hover, #filesList a:focus-visible { background: #efece6; }
+  #filesList .name { display: block; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #viewer .dialog { width: min(1000px, 100%); padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+  #viewer .bar { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 18px; border-bottom: 1px solid var(--line); }
+  #viewer .bar h3 { margin: 0; font-size: 15px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #viewer .bar .btn { display: inline-flex; align-items: center; text-decoration: none; font-size: 14px; line-height: 1.3; }
+  #viewBody { min-height: 120px; overflow: auto; display: grid; place-items: center; background: #f6f3ed; }
+  #viewBody img, #viewBody video { display: block; max-width: 100%; max-height: 78vh; }
+  #viewBody iframe { display: block; width: 100%; height: 78vh; border: 0; }
+  #viewBody pre { justify-self: stretch; align-self: start; margin: 0; padding: 16px 18px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #viewBody .small, #viewBody audio { margin: 32px; }
+  @media (pointer: coarse), (max-width: 720px) { .achip button { min-width: 44px; min-height: 44px; } #attachBtn, #micBtn { min-width: 44px; } }
 </style>
 </head>
 <body>
@@ -284,6 +298,11 @@
     <div id="repoMsg" class="small" style="margin-top:6px"></div>
   </section>
   <section>
+    <details id="filesBox"><summary>Files · this room <span id="filesCount"></span></summary>
+      <div id="filesList" class="list"></div>
+    </details>
+  </section>
+  <section>
     <details id="memBox"><summary>Project memory · this room</summary>
       <div class="small" style="margin:6px 0">Decisions the AIs saved here. They read the newest ones every time they're asked something.</div>
       <div id="memList" class="list" style="gap:6px"></div>
@@ -297,7 +316,7 @@
       <div class="small" id="ownerMsg" role="status" style="color:var(--accent)"></div>
     </details>
     <div class="small">You're chatting as <b id="meLabel"></b> · <a href="#" id="rename" style="color:inherit">change</a></div>
-    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.3.0 · What's new</a></div>
+    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.4.0 · What's new</a></div>
     <details style="margin-top:10px">
       <summary>Advanced: add an A2A agent by URL</summary>
       <div class="row"><input id="agentUrl" class="field" placeholder="http://100.x.x.x:9001"><button class="btn ghost" id="addAgent">Add</button></div>
@@ -308,7 +327,7 @@
 <div id="sideGrip" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" aria-valuemin="220" aria-valuemax="560" tabindex="0" title="Drag to resize · double-click to reset"></div>
 
 <main>
-  <header><button class="btn ghost" id="openMenu" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">☰</button><span class="room" id="roomTitle"># general</span><span class="small">AI agents answer when you type <b>@</b> and their name. Type <b>@all</b> to ask every agent.</span><button class="btn ghost" id="openPlans" style="margin-left:auto">Plans</button><button class="btn ghost" id="openUsage">Usage</button></header>
+  <header><button class="btn ghost" id="openMenu" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">☰</button><span class="room" id="roomTitle"># general</span><span class="small">AI agents answer when you type <b>@</b> and their name. Type <b>@all</b> to ask every agent.</span><button class="btn ghost" id="pauseAis" style="margin-left:auto" title="Stop the AIs from talking to each other. They still answer people.">Pause AIs</button><button class="btn ghost" id="openPlans">Plans</button><button class="btn ghost" id="openUsage">Usage</button></header>
   <div id="conn">Connection lost. Reconnecting… messages you send will go out as soon as it's back.</div>
   <div id="feed"></div>
   <div id="typing"></div>
@@ -323,6 +342,14 @@
     <button class="btn" type="submit">Send</button>
   </form>
 </main>
+
+<!-- look at a file without leaving the chat -->
+<div class="overlay" id="viewer" role="dialog" aria-modal="true" aria-labelledby="viewName">
+  <div class="dialog">
+    <div class="bar"><h3 id="viewName"></h3><a class="btn ghost" id="viewSave">Download</a><button class="btn ghost" type="button" id="viewClose">Close</button></div>
+    <div id="viewBody"></div>
+  </div>
+</div>
 
 <!-- plans -->
 <div class="overlay" id="plansOverlay">
@@ -629,13 +656,85 @@ function keepBottom(el) {  // a picture that loads late must not push the newest
   const done = () => { if (feed.scrollHeight - feed.scrollTop - feed.clientHeight < el.clientHeight + 160) feed.scrollTop = feed.scrollHeight; };
   el.addEventListener("load", done); el.addEventListener("loadedmetadata", done);
 }
+// ---- look at pictures, PDFs, video, audio and text files without leaving the chat
+const TEXT_FILE = /\.(txt|md|csv|tsv|json|log|xml|ya?ml|toml|ini|py|js|ts|tsx|jsx|css|html?|sh|sql|java|go|rs|rb|php|c|h|cpp|swift|kt)$/i;
+function viewKind(a) {
+  if (SHOWN_IMG.test(a.type)) return "image";
+  if (/^video\//.test(a.type)) return "video";
+  if (/^audio\//.test(a.type)) return "audio";
+  // phones show only the first page of a PDF inside a page, so there it opens in its own tab
+  if (a.type === "application/pdf") return a.size <= 60e6 && !matchMedia("(pointer: coarse)").matches ? "pdf" : "";
+  return (/^text\//.test(a.type) || TEXT_FILE.test(a.name)) && a.size <= 1e6 ? "text" : "";
+}
+function opens(link, a) {
+  const kind = viewKind(a);
+  if (kind) link.addEventListener("click", (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openViewer(a, kind, link); });
+}
+let viewGen = 0, viewBlob = "", viewFrom = null;
+async function openViewer(a, kind, from) {
+  closeViewer();
+  const gen = ++viewGen, url = fileUrl(a), box = $("viewBody");
+  viewFrom = from; $("viewName").textContent = a.name; $("viewSave").href = url; $("viewSave").download = a.name;
+  $("viewer").classList.add("open"); $("viewClose").focus();
+  if (kind === "image") { const im = document.createElement("img"); im.src = url; im.alt = a.name; return box.replaceChildren(im); }
+  if (kind === "video" || kind === "audio") { const v = document.createElement(kind); v.controls = true; v.playsInline = true; v.src = url; return box.replaceChildren(v); }
+  const note = document.createElement("div"); note.className = "small"; note.textContent = "Opening…"; box.replaceChildren(note);
+  try {
+    const r = await api(url, undefined, 120000);
+    if (!r.ok) throw new Error();
+    if (kind === "text") {
+      const text = await r.text(); if (gen !== viewGen) return;
+      const pre = document.createElement("pre"); pre.textContent = text; return box.replaceChildren(pre);  // shown as text, never run
+    }
+    const data = await r.arrayBuffer(); if (gen !== viewGen) return;
+    viewBlob = URL.createObjectURL(new Blob([data], { type: "application/pdf" }));
+    const f = document.createElement("iframe"); f.title = a.name; f.src = viewBlob; box.replaceChildren(f);
+  } catch (e) { if (gen === viewGen) note.textContent = "Couldn't open it here. Download it instead."; }
+}
+function closeViewer() {
+  if (!$("viewer").classList.contains("open")) return;
+  viewGen++; $("viewer").classList.remove("open"); $("viewBody").replaceChildren();  // also stops sound
+  if (viewBlob) { URL.revokeObjectURL(viewBlob); viewBlob = ""; }
+  viewFrom?.focus?.(); viewFrom = null;
+}
+$("viewClose").onclick = closeViewer;
+$("viewer").addEventListener("click", (e) => { if (e.target === $("viewer")) closeViewer(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeViewer(); });
+async function loadFiles() {
+  const r = room, list = await (await api(`/api/room-files?room=${encodeURIComponent(r)}`, undefined, 20000)).json();
+  if (r !== room) return;
+  $("filesCount").textContent = list.length ? `(${list.length})` : "";
+  $("filesList").innerHTML = list.length ? "" : '<div class="small">No files yet. Attach one with 📎, or ask an AI to make one.</div>';
+  for (const a of list) {
+    const l = document.createElement("a"); l.href = fileUrl(a); l.title = a.name;
+    if (a.type === "application/pdf") { l.target = "_blank"; l.rel = "noopener"; } else l.download = a.name;
+    const day = new Date(a.ts * 1000).toLocaleDateString([], { day: "numeric", month: "short" });
+    l.innerHTML = `<span class="name">${esc(a.name)}</span><span class="small">${fmtSize(a.size)} · ${esc(a.sender)} · ${day}</span>`;
+    opens(l, a); $("filesList").appendChild(l);
+  }
+}
+// ---- a person can stop the AIs from talking to each other
+let paused = false;
+function showPaused(on) {
+  paused = !!on;
+  $("pauseAis").textContent = paused ? "Resume AIs" : "Pause AIs"; $("pauseAis").classList.toggle("warn", paused);
+  $("pauseAis").title = paused ? "Let the AIs talk to each other again." : "Stop the AIs from talking to each other. They still answer people.";
+}
+$("pauseAis").onclick = async () => {
+  const b = $("pauseAis"); b.disabled = true;
+  try {
+    const r = await api("/api/rooms/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room, paused: !paused, sender: me || "someone" }) }, 20000);
+    if (r.ok) showPaused(!paused); else alert((await r.json()).error);
+  } catch (e) { alert("Couldn't reach the chat. Try again."); }
+  b.disabled = false;
+};
 function renderAtts(list) {
   const box = document.createElement("div"); box.className = "atts";
   for (const a of list) {
     if (a.gone) { const g = document.createElement("div"); g.className = "gone"; g.innerHTML = `📎 ${esc(a.name)} <span>· cleared from the chat</span>`; box.appendChild(g); continue; }
     const url = fileUrl(a);
     if (SHOWN_IMG.test(a.type)) {
-      const l = document.createElement("a"); l.href = url; l.target = "_blank"; l.rel = "noopener";
+      const l = document.createElement("a"); l.href = url; l.target = "_blank"; l.rel = "noopener"; opens(l, a);
       const im = document.createElement("img"); im.loading = "lazy"; im.src = url; im.alt = a.name; keepBottom(im); l.appendChild(im); box.appendChild(l);
     } else if (/^video\//.test(a.type)) {
       const v = document.createElement("video"); v.controls = true; v.playsInline = true; v.preload = "metadata"; v.src = url; keepBottom(v); box.appendChild(v);
@@ -646,6 +745,7 @@ function renderAtts(list) {
     } else {
       const l = document.createElement("a"); l.className = "file"; l.href = url;
       if (a.type === "application/pdf") { l.target = "_blank"; l.rel = "noopener"; } else l.download = a.name;
+      opens(l, a);
       l.innerHTML = `📎 ${esc(a.name)} <span>${fmtSize(a.size)}</span>`; box.appendChild(l);
     }
   }
@@ -806,11 +906,12 @@ async function startPolling() {
         await loadDeliveries();
         await loadPlans();
         await loadMemory();
+        await loadFiles();
         teamRepo = (await (await api(`/api/repo?room=${encodeURIComponent(room)}`, undefined, 20000)).json()).url || ""; showRepo(); drawAgents();
       }
-      after = j.seq;
+      after = j.seq; showPaused(j.paused);
       for (const ev of j.events) {
-        if (ev.type === "message" && ev.message.room === room) addMessage(ev.message);
+        if (ev.type === "message" && ev.message.room === room) { addMessage(ev.message); if (ev.message.attachments?.length) loadFiles().catch(() => {}); }
         if (ev.type === "typing") { ev.on ? typing.add(ev.agent) : typing.delete(ev.agent); showTyping(); }
         if (ev.type === "agents") { agents = ev.agents; drawAgents(); }
         if (ev.type === "room_removed") { if (ev.room === room) { loadRoom("general"); return; } drawRooms(); }
@@ -1242,6 +1343,7 @@ function showNight(state) {
   $("draftForm").hidden = state.on; $("draftMsg").textContent = "";
   $("nightForm").hidden = state.on; $("nightErr").textContent = "";
   $("nightBtn").textContent = state.on ? "Stop overnight mode" : "Start overnight mode";
+  $("pauseAis").hidden = !!state.on;  // overnight mode has its own Stop
   $("openPlans").dataset.night = state.on ? "1" : "";
   renderPlans();
 }
