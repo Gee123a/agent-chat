@@ -2,6 +2,11 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.4.1 (2026-12-20)
+
+**Changed**
+- The mic is inside the message box, as a plain outline icon.
+
 ## 1.4.0 (2026-12-20)
 
 **Added**

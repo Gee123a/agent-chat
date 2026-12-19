@@ -77,8 +77,12 @@ s.serve_forever()`], { stdio: ["ignore", "ignore", "inherit"] });
   await p.fill("#text", "Hello"); const m = await p.locator("#micBtn").boundingBox();
   await p.mouse.move(m.x + 5, m.y + 5); await p.mouse.down();
   await p.evaluate(() => window.rec.onresult({ results: [[{ transcript: "make a chart" }]] }));
-  const sent = await p.locator(".msg").count(); await p.mouse.up();
+  await p.locator("#micBtn").dispatchEvent("contextmenu");
+  check("holding it doesn't switch the language", (await p.evaluate(() => localStorage.getItem("agentchat-dict-lang"))) === null);
+  await shot("7-mic-on"); const sent = await p.locator(".msg").count(); await p.mouse.up(); await shot("8-mic-off");
   check("dictation is added to the message box and not sent", (await p.inputValue("#text")) === "Hello make a chart" && (await p.locator(".msg").count()) === sent, await p.inputValue("#text"));
+  const t = await p.locator("#text").boundingBox();
+  check("the mic sits inside the message box", m.x > t.x && m.x + m.width <= t.x + t.width && m.y >= t.y && m.y + m.height <= t.y + t.height, { m, t });
   check("the mic lets go", await p.evaluate(() => !document.getElementById("micBtn").classList.contains("on")));
   // phone
   const ph = await b.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true }); await ph.addInitScript(() => localStorage.setItem("agentchat-name", "Ivan"));

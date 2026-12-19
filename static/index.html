@@ -97,7 +97,13 @@
   .plan li.review .ic { color: var(--accent); }
   .badge { font-size: 11px; border-radius: 999px; padding: 1px 8px; border: 1px solid var(--line); color: var(--muted); font-weight: 500; }
   .badge.warn { color: #b3261e; border-color: #e8b9b3; background: #fdecea; }
-  #text { flex: 1; resize: none; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: #fff; max-height: 160px; }
+  #textBox { flex: 1; min-width: 0; position: relative; display: flex; }
+  #textBox:has(#micBtn:not([hidden])) #text { padding-right: 46px; }
+  #micBtn { position: absolute; right: 4px; bottom: 4px; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--muted); cursor: pointer;
+            touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #micBtn:hover { color: var(--ink); background: #efece6; }
+  #micBtn.on { color: #fff; background: #b3261e; }
+  #text { flex: 1; min-width: 0; resize: none; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: #fff; max-height: 160px; }
   #text:focus, .field:focus { outline: 2px solid #d9b8a6; outline-offset: -1px; }
   .empty { margin: auto; text-align: center; color: var(--muted); max-width: 400px; }
   #conn { display: none; background: #f6e3d8; color: #7a3418; padding: 6px 22px; font-size: 13px; border-bottom: 1px solid var(--line); }
@@ -242,7 +248,7 @@
   .achip button { border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 15px; padding: 4px 8px; border-radius: 8px; }
   .achip button:hover { background: #efece6; color: var(--ink); }
   .achip .bar { height: 3px; background: #ece8df; border-radius: 2px; margin-top: 2px; overflow: hidden; } .achip .bar i { display: block; height: 100%; background: var(--accent); }
-  #attachBtn, #micBtn { padding: 8px 12px; font-size: 17px; line-height: 1; }
+  #attachBtn { padding: 8px 12px; font-size: 17px; line-height: 1; }
   main.drop #feed { outline: 3px dashed var(--accent); outline-offset: -8px; background: rgba(194,87,47,.05); }
   .atts { display: flex; flex-direction: column; gap: 6px; }
   .atts img { display: block; max-width: min(100%, 320px); max-height: 260px; border-radius: 8px; background: #efece6; }
@@ -267,7 +273,7 @@
   #viewBody iframe { display: block; width: 100%; height: 78vh; border: 0; }
   #viewBody pre { justify-self: stretch; align-self: start; margin: 0; padding: 16px 18px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
   #viewBody .small, #viewBody audio { margin: 32px; }
-  @media (pointer: coarse), (max-width: 720px) { .achip button { min-width: 44px; min-height: 44px; } #attachBtn, #micBtn { min-width: 44px; } }
+  @media (pointer: coarse), (max-width: 720px) { .achip button { min-width: 44px; min-height: 44px; } #attachBtn { min-width: 44px; } #micBtn { width: 44px; height: 44px; right: 0; bottom: 0; } }
 </style>
 </head>
 <body>
@@ -316,7 +322,7 @@
       <div class="small" id="ownerMsg" role="status" style="color:var(--accent)"></div>
     </details>
     <div class="small">You're chatting as <b id="meLabel"></b> · <a href="#" id="rename" style="color:inherit">change</a></div>
-    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.4.0 · What's new</a></div>
+    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.4.1 · What's new</a></div>
     <details style="margin-top:10px">
       <summary>Advanced: add an A2A agent by URL</summary>
       <div class="row"><input id="agentUrl" class="field" placeholder="http://100.x.x.x:9001"><button class="btn ghost" id="addAgent">Add</button></div>
@@ -337,8 +343,10 @@
     <div id="mention" hidden></div>
     <button class="btn ghost" type="button" id="attachBtn" aria-label="Attach photos, videos, audio or files" title="Attach photos, videos, audio or files">📎</button>
     <input type="file" id="fileIn" multiple hidden>
-    <button class="btn ghost" type="button" id="micBtn" aria-label="Hold to dictate" title="Hold to dictate. Right-click to switch English / Indonesian.">🎤</button>
-    <textarea id="text" rows="1" placeholder="Write a message…"></textarea>
+    <div id="textBox">
+      <textarea id="text" rows="1" placeholder="Write a message…"></textarea>
+      <button type="button" id="micBtn" aria-label="Hold to dictate" title="Hold to dictate. Right-click to switch English / Indonesian."><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
+    </div>
     <button class="btn" type="submit">Send</button>
   </form>
 </main>
@@ -1198,12 +1206,12 @@ $("text").addEventListener("keydown", (e) => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const btn = $("micBtn");
   if (!SR) { btn.hidden = true; return; }
-  document.head.insertAdjacentHTML("beforeend", "<style>#micBtn.on{background:#e5484d;color:#fff}</style>");
   const lang = () => { try { return localStorage.getItem("agentchat-dict-lang") || "en-US"; } catch (e) { return "en-US"; } };
   const label = () => { btn.title = "Hold to dictate (" + lang() + "). Right-click to switch English / Indonesian."; };
   label();
   btn.addEventListener("contextmenu", (e) => {
     e.preventDefault();
+    if (rec) return;  // holding the button on a phone also counts as a right-click
     try { localStorage.setItem("agentchat-dict-lang", lang() === "en-US" ? "id-ID" : "en-US"); } catch (err) {}
     label();
   });
