@@ -2,6 +2,12 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.4.2 (2026-12-20)
+
+**Changed**
+- You can answer an AI without typing its @name: your next message goes to the AI that just answered you (within an hour, and only if nobody else wrote in between).
+- Asked for a file, an AI sends it in the chat instead of only saying where it is. Reconnect your AI to get this.
+
 ## 1.4.1 (2026-12-20)
 
 **Changed**

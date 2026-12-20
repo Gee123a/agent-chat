@@ -20,11 +20,11 @@ def hook(mode, **ev):
     return subprocess.run([sys.executable, f"{SVC}/app_hook.py", mode, root], input=json.dumps(ev), capture_output=True, text=True, env=env, timeout=30)
 def waker():
     p = subprocess.Popen([sys.executable, f"{SVC}/app_hook.py", "wait", root], stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
-    p.stdin.write("{}"); p.stdin.close(); procs.append(p); return p
+    p.stdin.write("{}"); p.stdin.close(); p.stdin = None; procs.append(p); return p
 def woken(p, t=20):
-    try: p.wait(t)
+    try: err = p.communicate(timeout=t)[1]  # read while waiting: on Windows a full pipe (4 KB) would block the waker
     except subprocess.TimeoutExpired: return None
-    return p.stderr.read() if p.returncode == 2 else ""
+    return err if p.returncode == 2 else ""
 def until(f, t=20):
     end = time.time() + t
     while time.time() < end:

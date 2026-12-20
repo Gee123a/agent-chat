@@ -1527,7 +1527,8 @@ def handle_task(args, backend, ev):
 
 OUTBOX = os.path.expanduser("~/agent/outbox")
 OUTBOX_NOTE = ("\n\nTo send a file to the chat (an image, video, PDF, audio or any other file), save it in this folder: {path}\n"
-               "Every file you save there is attached to your reply automatically. Say what the file is in your reply.")
+               "Every file you save there is attached to your reply automatically. Say what the file is in your reply.\n"
+               "When someone asks to see a file or where it is, copy it there so they can open it in the chat. Don't only give a path or link, and don't ask first.")
 
 
 def upload_file(args, room, path):
