@@ -44,6 +44,7 @@ MENTION_RE = re.compile(r"@([A-Za-z0-9_\-]+)")
 HISTORY_FOR_AGENTS = 20
 NIGHT_HOPS = 20  # automatic AI-to-AI wake-ups in a row, overnight (daytime uses --max-agent-turns, default 5)
 ROOM_WAKES_PER_HOUR = 50  # automatic wake-ups per room per hour
+FOLLOW_UP_SECS = 3600  # how long after an AI's answer a message without an @name still goes to that AI
 
 # ---- files people attach in the chat (limits can be lowered from the environment, e.g. for tests)
 MAX_UPLOAD = int(os.environ.get("AGENT_CHAT_MAX_UPLOAD", 200 * 1024 * 1024))    # one file
@@ -330,14 +331,37 @@ class Hub:
             self.add_message(room, "hub", "system", f"{sender}'s files could not be attached: {e}")
             return self.add_message(room, sender, "agent", text, model=model, plans=plans)
 
-    def post(self, room, sender, kind, text, cid=None, reply_to=None, attach_ids=None, admin=False):
-        """Add a message and wake any agents it mentions (only the first time this cid is seen)."""
+    def post(self, room, sender, kind, text, cid=None, reply_to=None, attach_ids=None, admin=False, page=False):
+        """Add a message and wake any agents it mentions (only the first time this cid is seen).
+        page: typed on the chat page. Text copied in from the Claude app is already being answered there, so it is never a follow-up."""
         msg, created = self._insert(room, sender, kind, text, cid, reply_to, attach_ids)
         if created:
             if admin and kind == "human":
                 msg["admin"] = True  # the owner unlocked their browser: not saved, only travels with this wake-up
-            threading.Thread(target=self.route, args=(msg,), daemon=True).start()
+            threading.Thread(target=self.route, args=(self.follow_up(msg) if page else msg,), daemon=True).start()
         return msg
+
+    def follow_up(self, msg):
+        """A person writing straight after an AI answered them is talking to that AI, even without its @name.
+        Not when they name someone or quote a message, when someone else wrote in between, or after FOLLOW_UP_SECS."""
+        room = msg["room"]
+        if msg["kind"] != "human" or msg.get("reply_to") or room in self.overnight or MENTION_RE.search(msg["text"]):
+            return msg
+        ai = None
+        for m in reversed(self.messages(room, limit=60)):
+            if m["id"] >= msg["id"] or m["kind"] == "system":
+                continue
+            if m["kind"] == "agent":
+                ai = ai or m
+            elif m["sender"].lower() != msg["sender"].lower():
+                return msg  # the AI was answering someone else, or someone else spoke since
+            elif ai:
+                break  # the AI's message came after this person's own
+        else:
+            return msg
+        if msg["ts"] - ai["ts"] > FOLLOW_UP_SECS or not self.agent(ai["sender"]) or not self.is_member(room, ai["sender"]):
+            return msg
+        return {**msg, "text": f"@{ai['sender']} {msg['text']}"}
 
     # ---------------------------------------------------------- memory, search, task lines
     def remember(self, room, text, reason, by):
@@ -1988,7 +2012,8 @@ def make_handler(hub):
                 rt = data.get("replyTo")
                 rt = rt if isinstance(rt, int) and not isinstance(rt, bool) else None
                 try:
-                    self.send_json(hub.post(room, sender, kind, text, cid, rt, files, admin=is_owner(data.get("ownerToken"))), 201)
+                    self.send_json(hub.post(room, sender, kind, text, cid, rt, files, admin=is_owner(data.get("ownerToken")),
+                                            page=data.get("page") is True), 201)
                 except UploadError as e:
                     self.send_json({"error": str(e)}, 400)
             elif u.path == "/api/repo":
