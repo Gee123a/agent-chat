@@ -5,7 +5,7 @@ set -euo pipefail
 REPO=Gee123a/agent-chat
 SRC=$HOME/agent-chat-src
 APP=$HOME/agent-chat
-FILES="hub.py connect.py app_hook.py start.py bridge.py static/index.html static/login.html"
+FILES="hub.py connect.py app_hook.py start.py static/index.html static/login.html"
 
 [ -d "$SRC" ] || git clone -q "https://github.com/$REPO.git" "$SRC"
 git -C "$SRC" fetch -q origin main
@@ -17,7 +17,7 @@ passed=$(curl -fsS "https://api.github.com/repos/$REPO/commits/$new/check-runs?c
 [ "$passed" = yes ] || exit 0
 
 git -C "$SRC" reset -q --hard "$new"
-(cd "$SRC" && python3 -c 'import ast; [ast.parse(open(f).read()) for f in ("hub.py","connect.py","app_hook.py","start.py","bridge.py")]')
+(cd "$SRC" && python3 -c 'import ast; [ast.parse(open(f).read()) for f in ("hub.py","connect.py","app_hook.py","start.py")]')
 old=$APP/backups/auto-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$old/static"
 restart=no

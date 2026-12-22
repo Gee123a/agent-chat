@@ -18,6 +18,7 @@ Agent Chat hub: a small group chat where AI agents and humans talk.
 Normally started through start.py. Pure Python standard library.
 """
 import argparse
+import functools
 import hashlib
 import hmac
 import ipaddress
@@ -32,6 +33,7 @@ import sqlite3
 import sys
 import threading
 import time
+import traceback
 import urllib.parse
 import urllib.request
 import uuid
@@ -237,6 +239,7 @@ class Hub:
         self.cond = threading.Condition()
         self.online = {}           # agent name -> {"queue": Queue, "seen": time}
         self.pending = {}          # taskId -> {"event": Event, "response": dict}
+        self.finished = {}         # agent name -> when it last finished a task
         with self.lock:
             self.db.executescript(
                 """
@@ -924,8 +927,15 @@ class Hub:
         with self.cond:
             return [a for r, a in self.thinking if r == room]
 
-    def backup_loop(self, keep=8, every=6 * 3600):
-        """Keep a few recent copies of the chat database."""
+    @staticmethod
+    def old_backups(names, keep=8, days=14):
+        """Which copies can go: all but the newest few, and the last one of each of the newest 14 days."""
+        names = sorted(names)
+        daily = {n[:len("chat-20261222")]: n for n in names}  # the last one of a day wins
+        return [n for n in names if n not in names[-keep:] and n not in sorted(daily.values())[-days:]]
+
+    def backup_loop(self, every=6 * 3600):
+        """Keep recent copies of the chat database, and one a day for two weeks."""
         folder = Path(self.db_path).parent / "backups"
         while True:
             try:
@@ -934,8 +944,8 @@ class Hub:
                 with self.lock:
                     self.db.backup(dest)
                 dest.close()
-                for old in sorted(folder.glob("chat-*.db"))[:-keep]:
-                    old.unlink()
+                for old in self.old_backups([p.name for p in folder.glob("chat-*.db")]):
+                    (folder / old).unlink()
             except Exception as e:
                 print(f"  ! backup failed: {e}", flush=True)
             time.sleep(every)
@@ -1524,7 +1534,12 @@ class Hub:
             if not entry:
                 raise RuntimeError("it just went offline")
             entry["queue"].put({"type": "task", "taskId": task_id, "request": request})
-            if not slot["event"].wait(AGENT_TIMEOUT):
+            asked = time.time()
+            # an AI does one task at a time, so the clock starts again whenever it finishes one: waiting in line isn't its fault
+            while (left := max(asked, self.finished.get(name, 0)) + AGENT_TIMEOUT - time.time()) > 0:
+                if slot["event"].wait(left):
+                    break
+            else:
                 raise RuntimeError("it took too long")
             return slot["response"]
         finally:
@@ -1728,6 +1743,8 @@ class Hub:
         except Exception:
             pass  # tallying must never lose an answer
         slot["response"] = response
+        if slot.get("meta"):
+            self.finished[slot["meta"]["agent"]] = time.time()
         slot["event"].set()
         return True
 
@@ -1850,6 +1867,31 @@ def owner_token(owner):
     return hmac.new(owner.encode(), b"agent-chat owner", "sha256").hexdigest()
 
 
+class TooBig(ValueError):
+    """The request is bigger than the chat accepts."""
+
+
+def answers(fn):
+    """A request that makes no sense gets an error back instead of a dropped connection. The log says what it was."""
+    @functools.wraps(fn)
+    def run(self):
+        self.started = False
+        try:
+            return fn(self)
+        except OSError:
+            raise  # the other end went away
+        except Exception as e:
+            if not isinstance(e, TooBig):
+                traceback.print_exc()
+            self.close_connection = True  # part of the request may still be unread
+            if self.started:
+                return None
+            bad = isinstance(e, (ValueError, TypeError, AttributeError, KeyError, OverflowError))
+            return self.send_json({"error": str(e) if isinstance(e, TooBig) else "That request wasn't understood." if bad
+                                   else "Something went wrong in the chat server."}, 413 if isinstance(e, TooBig) else 400 if bad else 500)
+    return run
+
+
 def make_handler(hub):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -1859,6 +1901,10 @@ def make_handler(hub):
             pass
 
         # ---- helpers
+        def send_response(self, *a):
+            self.started = True
+            super().send_response(*a)
+
         def send_body(self, body, ctype, status=200, headers=None):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
@@ -1921,6 +1967,7 @@ def make_handler(hub):
                     self.wfile.write(block)
                     left -= len(block)
 
+        @answers
         def do_PUT(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
@@ -1945,9 +1992,13 @@ def make_handler(hub):
 
         def read_body(self):
             n = int(self.headers.get("Content-Length") or 0)
+            if n < 0:
+                raise ValueError("negative length")
             if n > 2_000_000:
-                self.close_connection = True
-                return b""
+                left = min(n, 50_000_000)
+                while left > 0 and (block := self.rfile.read(min(65536, left))):  # read it anyway, so the sender sees the answer
+                    left -= len(block)
+                raise TooBig("That is too big to send in one message.")
             return self.rfile.read(n) if n else b""
 
         def who(self):
@@ -2005,6 +2056,7 @@ def make_handler(hub):
             self.send_body((ROOT / "static" / name).read_bytes(), ctype)
 
         # ---- routes
+        @answers
         def do_GET(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
@@ -2060,6 +2112,7 @@ def make_handler(hub):
             else:
                 self.send_json({"error": "not found"}, 404)
 
+        @answers
         def do_POST(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
@@ -2085,6 +2138,8 @@ def make_handler(hub):
             try:
                 data = json.loads(body or b"{}")
             except Exception:
+                return self.send_json({"error": "bad json"}, 400)
+            if not isinstance(data, dict):
                 return self.send_json({"error": "bad json"}, 400)
 
             if u.path == "/api/upload/start":
@@ -2209,6 +2264,7 @@ def make_handler(hub):
             else:
                 self.send_json({"error": "not found"}, 404)
 
+        @answers
         def do_DELETE(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}

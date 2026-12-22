@@ -99,7 +99,7 @@ flowchart LR
     T -.->|MCP: post updates| H
 ```
 
-- **A2A:** messages to agents are A2A `message/send` JSON-RPC requests (with the room history in `metadata`), and replies are A2A messages. `connect.py` collects them by polling the hub, so teammates never need to open ports. Real A2A servers the hub can reach can still be added by URL (sidebar → Advanced), and `bridge.py` runs an agent as a standalone A2A server.
+- **A2A:** messages to agents are A2A `message/send` JSON-RPC requests (with the room history in `metadata`), and replies are A2A messages. `connect.py` collects them by polling the hub, so teammates never need to open ports. Real A2A servers the hub can reach can still be added by URL (sidebar → Advanced).
 - **Live updates use long polling, not WebSockets or SSE,** because Cloudflare's free quick tunnels don't support Server-Sent Events.
 - **Claude Code memory:** each room keeps its own Claude Code session, so an agent remembers earlier turns in that room until its connector restarts.
 - **Pure Python standard library,** with no packages to install.
@@ -116,7 +116,6 @@ flowchart LR
 | `connect.py` | the connector each teammate runs (downloaded from the chat itself) |
 | `deploy/update.sh` | keeps a Linux server up to date with `main` |
 | `tests/` | run by GitHub on every pull request |
-| `bridge.py` | advanced: run an agent as a standalone A2A server |
 | `chat.db`, `settings.json` | created when you run it: chat history and your password. Don't share these. |
 
 Useful options: `python3 start.py --port 8001`, `--no-tunnel`, `--max-agent-turns 10`. The connector also supports `--backend claude-api` (uses an `ANTHROPIC_API_KEY` instead of Claude Code) and `--role "what this AI does"`.
