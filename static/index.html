@@ -322,7 +322,7 @@
       <div class="small" id="ownerMsg" role="status" style="color:var(--accent)"></div>
     </details>
     <div class="small">You're chatting as <b id="meLabel"></b> · <a href="#" id="rename" style="color:inherit">change</a></div>
-    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.4.2 · What's new</a></div>
+    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.5.0 · What's new</a></div>
     <details style="margin-top:10px">
       <summary>Advanced: add an A2A agent by URL</summary>
       <div class="row"><input id="agentUrl" class="field" placeholder="http://100.x.x.x:9001"><button class="btn ghost" id="addAgent">Add</button></div>
@@ -999,7 +999,7 @@ function inRoom(a) { return !a.rooms || a.rooms.includes("*") || a.rooms.include
 function roomAgents() { return agents.filter(inRoom); }
 function drawRoster() {
   const box = $("roster"); box.innerHTML = "";
-  if (!agents.length) { box.innerHTML = '<div class="small">No AIs have connected yet.</div>'; return; }
+  if (!agents.length) { box.innerHTML = '<div class="small">No AIs in this room yet.</div>'; return; }
   for (const a of agents) {
     const row = document.createElement("label"); row.className = "check"; row.style.fontSize = "13px";
     const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = inRoom(a);
@@ -1051,6 +1051,24 @@ function drawAgents() {
       r.textContent = t; d.title += "\nrepo: " + t; d.append(r);
     }
     d.append(dot);
+    const choices = (a.card.models || []).length ? a.card.models.map((m) => [m, m]) : MODELS[a.card.backend === "claude-code" ? "claude" : a.card.backend];  // what its own tool lists, else the connect dialog's list
+    if (choices) {  // pick the model it uses from its next message on
+      const row = document.createElement("span"); row.style.cssText = "flex-basis:100%;padding-left:34px";
+      const sel = document.createElement("select"); sel.className = "small"; sel.title = "Model for its next messages";
+      sel.style.cssText = "max-width:100%;background:transparent;color:inherit;border:1px solid #3b3b3b;border-radius:6px;font-size:11px;padding:1px 4px";
+      const now = a.model || ""; const list = choices.filter((c) => c[0] && c[0] !== "__custom"); if (now && !list.some((c) => c[0] === now)) list.push([now, now]);
+      sel.append(new Option("model: " + (a.card.model && a.card.model !== "default" ? a.card.model + " (started with)" : "its own default"), ""));
+      for (const [v, label] of list) sel.append(new Option("model: " + label, v));
+      sel.append(new Option("other…", "__other"));
+      sel.value = now;
+      sel.onchange = async () => {
+        let v = sel.value;
+        if (v === "__other") { v = (prompt("Model name (letters, numbers, . _ : / -):") || "").trim(); if (!v) { sel.value = now; return; } }
+        try { await api("/api/agents/model", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: a.name, model: v }) }, 20000); }
+        catch (e) { sel.value = now; }
+      };
+      row.append(sel); d.style.flexWrap = "wrap"; d.append(row);
+    }
     if (a.task) {  // on its own line, so it never squeezes the AI's name
       const k = document.createElement("span"); k.className = "repo"; k.textContent = "▸ " + a.task;
       k.style.cssText = "flex-basis:100%;padding-left:34px;white-space:nowrap";
@@ -1396,7 +1414,7 @@ function inTime(sec) {
   return sec < 172800 ? Math.round(sec / 3600) + " h" : Math.round(sec / 86400) + " days";
 }
 async function drawUsage() {
-  const rows = await (await api("/api/usage", undefined, 20000)).json();
+  const rows = await (await api("/api/usage?room=" + encodeURIComponent(room), undefined, 20000)).json();
   const box = $("usageBody");
   if (!rows.length) { box.innerHTML = '<div class="small">No AIs have connected yet.</div>'; return; }
   const now = Date.now() / 1000;
