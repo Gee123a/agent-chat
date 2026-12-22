@@ -1479,6 +1479,11 @@ def answer_a2a(request, name, role, backend, on_event=None):
     try:
         with RUN_LOCK:  # one task at a time per connector, so a pull never lands in the middle of another task
             WORK["admin"] = meta.get("admin") is True
+            a = getattr(backend, "args", None)  # the model picked in the chat for this AI, or the one it was started with
+            if a is not None:
+                a.model_start = getattr(a, "model_start", a.model)
+                picked = meta.get("model") or ""
+                a.model = picked if re.fullmatch(r"[A-Za-z0-9._:/\-]{1,60}", picked) else a.model_start
             ensure_team_repo(meta.get("teamRepo", ""))
             repo_note = prepare_repo()
             files = []
@@ -1493,11 +1498,20 @@ def answer_a2a(request, name, role, backend, on_event=None):
                 system += UPDATE_NOTE.format(room=room, how=how)
             if repo_note:
                 system += "\n" + repo_note
-            outbox = os.path.join(OUTBOX, uuid.uuid4().hex[:12])
+            outbox = os.path.join(OUTBOX, "current")  # always the same path: an AI that keeps its conversation can't remember a stale one
+            stash_outbox(outbox)  # whatever a failed send left behind moves aside, so it isn't sent again
             os.makedirs(outbox, exist_ok=True)
             system += OUTBOX_NOTE.format(path=outbox)
             reply = backend.run(system, user, room, on_event).strip() or "[no reply]"
             files, unsent = send_outbox(outbox, room)
+            for old in stale_outboxes(outbox):  # an AI that saved to a folder from an earlier message still gets its files sent
+                f2, u2 = send_outbox(old, room)
+                files += f2
+                if u2:
+                    unsent += u2
+                    stash_outbox(old)
+                else:
+                    shutil.rmtree(old, ignore_errors=True)
             if (files or unsent) and reply == "[no reply]":
                 reply = ""
             if unsent:  # say so, and keep the folder so nothing is lost
@@ -1583,8 +1597,25 @@ def handle_task(args, backend, ev):
 
 OUTBOX = os.path.expanduser("~/agent/outbox")
 OUTBOX_NOTE = ("\n\nTo send a file to the chat (an image, video, PDF, audio or any other file), save it in this folder: {path}\n"
-               "Every file you save there is attached to your reply automatically. Say what the file is in your reply.\n"
+               "Every file you save there is attached to your reply automatically. Say what the file is in your reply. This folder never changes.\n"
                "When someone asks to see a file or where it is, copy it there so they can open it in the chat. Don't only give a path or link, and don't ask first.")
+
+
+def stash_outbox(folder):
+    """Move a folder that still holds files out of the way, to _unsent/, so nothing is lost or sent twice."""
+    if os.path.isdir(folder) and os.listdir(folder):
+        keep = os.path.join(OUTBOX, "_unsent")
+        os.makedirs(keep, exist_ok=True)
+        shutil.move(folder, os.path.join(keep, uuid.uuid4().hex[:12]))
+
+
+def stale_outboxes(current):
+    """Other folders under the outbox that hold files: ones an AI remembered from an earlier message."""
+    try:
+        return [p for p in (os.path.join(OUTBOX, n) for n in sorted(os.listdir(OUTBOX)))
+                if os.path.isdir(p) and p != current and not os.path.basename(p).startswith("_")]
+    except OSError:
+        return []
 
 
 def upload_file(args, room, path):
@@ -1648,12 +1679,31 @@ def send_reply(args, task_id, resp, give_up_after=900):
 STATE = {"polled_ok": False}
 
 
+MODEL_LIST = {}
+
+
+def model_list(args):
+    """The model names this AI's own tool offers, so the chat's picker shows the right ones. Only agy can list them."""
+    if args.backend != "agy":
+        return ""
+    if "agy" not in MODEL_LIST:
+        try:
+            p = subprocess.run([shutil.which(args.agy_bin) or args.agy_bin, "models"], capture_output=True, text=True,
+                               timeout=30, stdin=subprocess.DEVNULL)
+            names = [ln.split("\t")[0].strip() for ln in p.stdout.splitlines() if "\t" in ln]
+            MODEL_LIST["agy"] = ",".join(n for n in names if re.fullmatch(r"[A-Za-z0-9._:/\-]{1,60}", n))[:1500]
+        except Exception:
+            MODEL_LIST["agy"] = ""
+    return MODEL_LIST["agy"]
+
+
 def make_query(args):
     return urllib.parse.urlencode({"name": args.name, "role": args.role,
                                    "backend": args.backend, "folder": Path(WORK["dir"] or args.workdir).name,
                                    "session": SESSION, "repo": repo_label(),
                                    "access": "full" if args.full_access else "limited",
-                                   "model": args.model or "default", "effort": args.effort or "default",
+                                   "model": getattr(args, "model_start", args.model) or "default", "effort": args.effort or "default",
+                                   "models": model_list(args),
                                    "device": DEVICE, "rooms": rooms_arg(args)})
 
 

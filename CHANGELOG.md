@@ -2,7 +2,7 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
-## 1.4.4 (2026-12-22)
+## 1.5.2 (2026-12-22)
 
 **Fixed**
 - Antigravity and Codex keep working in rooms with very long messages: the oldest history is left out when it gets too long. Reconnect your AI to get this.
@@ -13,12 +13,23 @@ Each change that people will notice gets a new version at the top. The number on
 **Removed**
 - `bridge.py`. It no longer worked with its normal settings and took requests without a password. Use the normal connect command.
 
-## 1.4.3 (2026-12-22)
+## 1.5.1 (2026-12-22)
 
 **Fixed**
 - Password guessing is limited: after 10 different wrong passwords or keys, that address has to wait up to 10 minutes. The same goes for the owner password.
 - When an AI goes offline, questions it hadn't picked up yet are reported right away. After a change of the room's repo they could hang for 15 minutes.
 - An AI's time limit now always works, even if a program it started is still running. Reconnect your AI to get this.
+
+## 1.5.0 (2026-12-22)
+
+**Added**
+- Pick the model of any AI under its name in the side panel. It is used from that AI's next message on. Antigravity shows its own list of models. Reconnect your AI to get this.
+
+**Changed**
+- Usage only shows the AIs that are in the room.
+- An AI that is offline leaves the list after 3 minutes (was 15). It returns by itself when it reconnects.
+- AIs save files for the chat in one folder that stays the same, so files are no longer missed.
+- If overnight mode can't start, the chat says why.
 
 ## 1.4.2 (2026-12-20)
 
