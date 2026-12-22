@@ -78,7 +78,7 @@ def safe_type(t):
 AGENT_TIMEOUT = 900
 POLL_WAIT = 25          # seconds a long-poll request is held open
 AGENT_OFFLINE_AFTER = 45  # seconds without a poll before an agent shows offline
-AGENT_FORGET_AFTER = 900  # an AI offline this long leaves the list; it returns by itself when it reconnects
+AGENT_FORGET_AFTER = 180  # an AI offline this long leaves the list; it returns by itself when it reconnects
 
 
 def team_key(password):
@@ -452,6 +452,29 @@ class Hub:
                 self.db.execute("DELETE FROM settings WHERE key=?", ("task:" + agent["name"],))
             self.db.commit()
         self.agents_changed()
+
+    def set_model(self, name, model):
+        """Pick the model an AI uses from its next message on. Empty or "default" goes back to the one it was started with."""
+        agent = self.agent(name)
+        if not agent:
+            raise ValueError("No AI with that name.")
+        model = str(model or "").strip()
+        if model == "default":
+            model = ""
+        if model and not re.fullmatch(r"[A-Za-z0-9._:/\-]{1,60}", model):
+            raise ValueError("That model name has characters that aren't allowed.")
+        with self.lock:
+            if model:
+                self.db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", ("model:" + agent["name"], model))
+            else:
+                self.db.execute("DELETE FROM settings WHERE key=?", ("model:" + agent["name"],))
+            self.db.commit()
+        self.agents_changed()
+
+    def model_override(self, name):
+        with self.lock:
+            row = self.db.execute("SELECT value FROM settings WHERE key=?", ("model:" + name,)).fetchone()
+        return row[0] if row else ""
 
     def agent_states(self, room, me):
         """What each other AI here is doing, so nobody waits on one that can't answer."""
@@ -977,7 +1000,8 @@ class Hub:
             for agent, room in self.db.execute("SELECT agent, room FROM members").fetchall():
                 roster.setdefault(agent, []).append(room)
             lines = dict(self.db.execute("SELECT substr(key, 6), value FROM settings WHERE key LIKE 'task:%'").fetchall())
-        return [{"task": lines.get(r["name"], ""), "name": r["name"], "url": r["url"], "mode": r["mode"],
+            picked = dict(self.db.execute("SELECT substr(key, 7), value FROM settings WHERE key LIKE 'model:%'").fetchall())
+        return [{"task": lines.get(r["name"], ""), "model": picked.get(r["name"], ""), "name": r["name"], "url": r["url"], "mode": r["mode"],
                  "card": json.loads(r["card"]),
                  "rooms": [x for x in roster[r["name"]] if x] if r["name"] in roster else ["*"],  # "*" = every room
                  "online": r["mode"] == "a2a" or r["name"] in self.online}
@@ -1081,14 +1105,14 @@ class Hub:
             self.db.commit()
         self.agents_changed()
 
-    def agent_poll(self, name, role, backend, folder, session, repo="", access="", model="", effort="", device="", rooms=""):
+    def agent_poll(self, name, role, backend, folder, session, repo="", access="", model="", effort="", device="", rooms="", models=""):
         """A connect.py listener checks in. Returns its task queue."""
         def make_card(repo=repo):
             return {
                 "name": name,
                 "description": role or (f"{ {'agy': 'Antigravity', 'codex': 'Codex'}.get(backend, 'Claude Code') } in {folder}" if folder else name),
                 "version": "0.2.0", "protocolVersion": "0.3.0", "repo": repo, "access": access, "model": model, "effort": effort,
-                "backend": backend,
+                "backend": backend, "models": [m for m in models.split(",") if m],
                 "capabilities": {"streaming": False},
                 "defaultInputModes": ["text/plain"], "defaultOutputModes": ["text/plain"],
                 "skills": [{"id": "chat", "name": "Group chat teammate",
@@ -1384,6 +1408,7 @@ class Hub:
                 "contextId": room,
                 "parts": [{"kind": "text", "text": msg["text"] + msg.get("extra", "")}],
                 "metadata": {"admin": bool(msg.get("admin")),
+                             "model": self.model_override(agent_name) if agent_name else "",
                              "agentStates": self.agent_states(room, agent_name),
                              "memory": self.memory_note(room),
                              "room": room, "sender": msg["sender"], "senderKind": msg["kind"],
@@ -1655,7 +1680,7 @@ class Hub:
                                 ("plan:" + agent, json.dumps({"ts": time.time(), "windows": windows})))
                 self.db.commit()
 
-    def usage_view(self):
+    def usage_view(self, room=None):
         now = time.time()
         today = time.strftime("%Y-%m-%d", time.localtime(now))
         week = time.strftime("%Y-%m-%d", time.localtime(now - 6 * 86400))
@@ -1677,6 +1702,8 @@ class Hub:
             agg.setdefault(name, {"today": zero(), "week": zero(), "total": zero(), "last": 0})
         out = []
         for name, a in sorted(agg.items()):
+            if room and not (name in cards and ("*" in cards[name]["rooms"] or room in cards[name]["rooms"])):
+                continue  # asked for one room: only the AIs that are in it, not ones removed or in other rooms
             c = cards.get(name) or {}
             card = c.get("card") or {}
             win, plan_ts = {}, 0
@@ -2018,7 +2045,7 @@ def make_handler(hub):
             elif u.path == "/api/agents":
                 self.send_json(hub.agents())
             elif u.path == "/api/usage":
-                self.send_json(hub.usage_view())
+                self.send_json(hub.usage_view(q.get("room")))
             elif u.path == "/api/poll":
                 room = q.get("room", "general")
                 seq, events = hub.wait_events(room, int(q.get("after", -1)))
@@ -2107,8 +2134,15 @@ def make_handler(hub):
                     hub.set_overnight(room, float(data.get("hours") or 0), int(data.get("max") or 0),
                                       (data.get("sender") or "someone").strip()[:40])
                 except (ValueError, TypeError, OverflowError) as e:
+                    print(f"  overnight {room}: refused: {e}", flush=True)
                     return self.send_json({"error": str(e)}, 400)
-                self.send_json(hub.overnight_view(room))
+                except Exception as e:  # say what went wrong, instead of a dropped connection
+                    import traceback
+                    traceback.print_exc()
+                    return self.send_json({"error": f"Overnight mode failed: {e}"}, 500)
+                view = hub.overnight_view(room)
+                print(f"  overnight {room}: hours={data.get('hours')} -> on={view['on']}", flush=True)
+                self.send_json(view)
             elif u.path == "/api/rooms/pause":
                 try:
                     hub.set_paused(hub.norm_room(data.get("room")), bool(data.get("paused")),
@@ -2134,6 +2168,12 @@ def make_handler(hub):
                 except ValueError as e:
                     return self.send_json({"error": str(e)}, 400)
                 self.send_json({"ok": True}, 201)
+            elif u.path == "/api/agents/model":
+                try:
+                    hub.set_model(str(data.get("name", "")), data.get("model", ""))
+                except ValueError as e:
+                    return self.send_json({"error": str(e)}, 400)
+                self.send_json({"ok": True})
             elif u.path == "/api/agents/task":
                 try:
                     hub.set_task(str(data.get("name", "")), data.get("text", ""))
@@ -2230,7 +2270,7 @@ def make_handler(hub):
                 tasks_q = hub.agent_poll(name, qs.get("role", ""), qs.get("backend", "claude-code"),
                                          qs.get("folder", ""), qs.get("session", ""), qs.get("repo", "")[:240],
                                          qs.get("access", "")[:10], qs.get("model", "")[:60], qs.get("effort", "")[:10],
-                                         qs.get("device", "")[:64], qs.get("rooms", "")[:200])
+                                         qs.get("device", "")[:64], qs.get("rooms", "")[:200], qs.get("models", "")[:1500])
             except NameTaken as e:
                 return self.send_json({"error": "name_taken", "message": str(e)}, 403)
             except NameBusy as e:
