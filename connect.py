@@ -343,6 +343,40 @@ class SessionStore:
         self._write(lambda d: d.pop(k, None))
 
 
+def output_lines(p):
+    """The tool's output, line by line, until it ends or the tool itself has exited. A program the tool left running keeps
+    the output open, so waiting for the end alone could wait forever, even after the time limit stopped the tool."""
+    q, done = queue.Queue(), threading.Event()
+
+    def pump():
+        try:
+            for line in p.stdout:
+                if not done.is_set():  # afterwards keep reading but drop it, so the program left behind doesn't block
+                    q.put(line)
+        except ValueError:  # output that isn't text, or already closed
+            pass
+        finally:
+            q.put(None)
+    threading.Thread(target=pump, daemon=True).start()
+    exited = None
+    try:
+        while True:
+            try:
+                line = q.get(timeout=1)
+            except queue.Empty:
+                line = ""
+            if line is None:
+                return
+            if line:
+                yield line
+            if p.poll() is not None:
+                exited = exited or time.monotonic()
+                if not line or time.monotonic() - exited > 10:  # all of the tool's own output is in
+                    return
+    finally:
+        done.set()
+
+
 class Resumable:
     """Shared by the tools that keep conversations: saved ids, and a fresh start if a saved one has gone missing."""
 
@@ -417,7 +451,7 @@ class ClaudeCode(Resumable):
             try:
                 p.stdin.write(user)
                 p.stdin.close()
-                for line in p.stdout:
+                for line in output_lines(p):
                     try:
                         ev = json.loads(line)
                     except json.JSONDecodeError:
@@ -516,7 +550,7 @@ class Agy(Resumable):
             timer.start()
             final, noise = None, []
             try:
-                for line in p.stdout:
+                for line in output_lines(p):
                     try:
                         ev = json.loads(line)
                     except json.JSONDecodeError:
@@ -661,7 +695,7 @@ class Codex(Resumable):
             timer.start()
             reply, failure, noise, worked, announced, spent, tid = "", "", [], False, set(), {}, sid
             try:
-                for line in p.stdout:
+                for line in output_lines(p):
                     try:
                         ev = json.loads(line)
                     except json.JSONDecodeError:

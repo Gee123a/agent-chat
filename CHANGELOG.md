@@ -2,6 +2,13 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.4.3 (2026-12-22)
+
+**Fixed**
+- Password guessing is limited: after 10 different wrong passwords or keys, that address has to wait up to 10 minutes. The same goes for the owner password.
+- When an AI goes offline, questions it hadn't picked up yet are reported right away. After a change of the room's repo they could hang for 15 minutes.
+- An AI's time limit now always works, even if a program it started is still running. Reconnect your AI to get this.
+
 ## 1.4.2 (2026-12-20)
 
 **Changed**

@@ -20,6 +20,7 @@ Normally started through start.py. Pure Python standard library.
 import argparse
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import queue
@@ -179,6 +180,34 @@ def new_step(n, text, owner, state, after, locked):
 ROUND_WAIT = 120  # an AI's mention waits this long at most for the others to finish talking
 
 
+MAX_WRONG = 10        # different wrong passwords or keys one address may try...
+WRONG_WINDOW = 600    # ...in this many seconds; after that even the right one is refused until the time is up
+
+
+class Guesses:
+    """Stops password guessing. Repeating the same wrong password (an old browser tab, an old connector) counts once."""
+
+    def __init__(self):
+        self.lock, self.wrong = threading.Lock(), {}  # (what, address) -> {hash of the wrong value: when}
+
+    def check(self, what, who, supplied, right):
+        """'ok', 'wrong' or 'wait'. Checked and counted in one step, so guesses sent at the same moment all count."""
+        now, sid = time.time(), (what, who)
+        supplied = str(supplied or "").encode("utf-8", "replace")
+        with self.lock:
+            if len(self.wrong) > 1000:
+                self.wrong = {k: v for k, v in self.wrong.items() if max(v.values()) > now - WRONG_WINDOW}
+            seen = {k: t for k, t in self.wrong.get(sid, {}).items() if t > now - WRONG_WINDOW}
+            if len(seen) >= MAX_WRONG:
+                return "wait"
+            if hmac.compare_digest(supplied, right.encode()):
+                return "ok"
+            if supplied:  # not logged in yet is not a guess
+                seen.setdefault(hashlib.sha256(supplied).digest(), now)
+                self.wrong[sid] = seen
+            return "wrong"
+
+
 class Hub:
     def __init__(self, db_path, max_agent_turns, password):
         self.db_path = db_path
@@ -201,6 +230,7 @@ class Hub:
         self.db.execute("CREATE TABLE IF NOT EXISTS auto_wakes(room TEXT NOT NULL, ts REAL NOT NULL)")  # automatic wake-ups, so a restart keeps the hourly count
         self.db.commit()
         self.password = password
+        self.guesses = Guesses()
         self.key = team_key(password) if password else ""
         self.events = []           # recent (seq, room, event) for browsers
         self.seq = 0
@@ -1122,8 +1152,9 @@ class Hub:
                     task = entry["queue"].get_nowait()
                 except queue.Empty:
                     break
-                self.task_done(task["taskId"], {"error": {
-                    "message": f"{n} went offline before it could read this"}})
+                if task.get("taskId"):  # a "wake" note has nobody waiting for it
+                    self.task_done(task["taskId"], {"error": {
+                        "message": f"{n} went offline before it could read this"}})
         if gone:
             self.agents_changed()
 
@@ -1792,11 +1823,6 @@ def owner_token(owner):
     return hmac.new(owner.encode(), b"agent-chat owner", "sha256").hexdigest()
 
 
-def is_owner(token):
-    owner = os.environ.get("AGENT_CHAT_OWNER_PASSWORD", "")
-    return bool(owner and token) and hmac.compare_digest(str(token).encode(), owner_token(owner).encode())
-
-
 def make_handler(hub):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -1873,7 +1899,7 @@ def make_handler(hub):
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             body = self.read_body()
             if not self.authed(q):
-                return self.send_json({"error": "Please log in"}, 401)
+                return self.please_log_in()
             if not u.path.startswith("/api/upload/"):
                 return self.send_json({"error": "not found"}, 404)
             try:
@@ -1897,7 +1923,42 @@ def make_handler(hub):
                 return b""
             return self.rfile.read(n) if n else b""
 
+        def who(self):
+            """The address of the person asking. A tunnel on this computer passes it on; its last entry is the one the tunnel added."""
+            ip = self.client_address[0]
+            if ipaddress.ip_address(ip).is_loopback:
+                ip = self.headers.get("X-Forwarded-For", "").split(",")[-1].strip() or ip
+            try:
+                a = ipaddress.ip_address(ip)
+            except ValueError:
+                return ip[:60]
+            return str(a) if a.version == 4 else str(ipaddress.ip_network((a, 64), strict=False))  # one home has a whole /64
+
+        def is_owner(self, token):
+            owner = os.environ.get("AGENT_CHAT_OWNER_PASSWORD", "")
+            return bool(owner and token) and hub.guesses.check("owner", self.who(), token, owner_token(owner)) == "ok"
+
+        def owner_refused(self, password, not_set_up):
+            """Answers the request and returns True unless this is the owner's password."""
+            owner = os.environ.get("AGENT_CHAT_OWNER_PASSWORD", "")
+            if not owner:
+                self.send_json({"error": not_set_up}, 403)
+                return True
+            said = hub.guesses.check("owner", self.who(), password, owner)
+            if said == "wait":
+                self.send_json({"error": "Too many wrong passwords. Try again in 10 minutes."}, 429)
+            elif said == "wrong":
+                time.sleep(1)  # slow down guessing
+                self.send_json({"error": "Wrong owner password."}, 403)
+            return said != "ok"
+
+        def please_log_in(self):
+            if self.said == "wait":
+                return self.send_json({"error": "Too many wrong passwords. Try again in 10 minutes."}, 429)
+            self.send_json({"error": "Please log in"}, 401)
+
         def authed(self, query):
+            self.said = "ok"
             if not hub.key:
                 return True
             supplied = ""
@@ -1910,7 +1971,8 @@ def make_handler(hub):
                 c = SimpleCookie(self.headers.get("Cookie", ""))
                 if "agentchat" in c:
                     supplied = c["agentchat"].value
-            return hmac.compare_digest(supplied, hub.key)
+            self.said = hub.guesses.check("team", self.who(), supplied, hub.key)
+            return self.said == "ok"
 
         def static(self, name, ctype):
             self.send_body((ROOT / "static" / name).read_bytes(), ctype)
@@ -1927,8 +1989,8 @@ def make_handler(hub):
                 return self.send_json({"error": "Use POST for MCP"}, 405)
             if not self.authed(q):
                 if u.path in ("/", "/index.html"):
-                    return self.redirect("/login")
-                return self.send_json({"error": "Please log in"}, 401)
+                    return self.redirect("/login?wait=1" if self.said == "wait" else "/login")
+                return self.please_log_in()
             if u.path in ("/", "/index.html"):
                 self.static("index.html", "text/html; charset=utf-8")
             elif u.path.startswith("/api/files/"):
@@ -1978,10 +2040,13 @@ def make_handler(hub):
 
             if u.path == "/login":
                 pw = parse_qs(body.decode()).get("password", [""])[0]
-                if hub.password and hmac.compare_digest(pw.strip(), hub.password):
+                said = hub.guesses.check("team", self.who(), pw.strip(), hub.password) if hub.password else "wrong"
+                if said == "ok":
                     secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
                     return self.redirect("/", {"Set-Cookie":
                         f"agentchat={hub.key}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000{secure}"})
+                if said == "wait":
+                    return self.redirect("/login?wait=1")
                 time.sleep(1)  # slow down guessing
                 return self.redirect("/login?wrong=1")
 
@@ -1989,7 +2054,7 @@ def make_handler(hub):
                 return self.mcp(u.path, body)
 
             if not self.authed(q):
-                return self.send_json({"error": "Please log in"}, 401)
+                return self.please_log_in()
             try:
                 data = json.loads(body or b"{}")
             except Exception:
@@ -2012,7 +2077,7 @@ def make_handler(hub):
                 rt = data.get("replyTo")
                 rt = rt if isinstance(rt, int) and not isinstance(rt, bool) else None
                 try:
-                    self.send_json(hub.post(room, sender, kind, text, cid, rt, files, admin=is_owner(data.get("ownerToken")),
+                    self.send_json(hub.post(room, sender, kind, text, cid, rt, files, admin=self.is_owner(data.get("ownerToken")),
                                             page=data.get("page") is True), 201)
                 except UploadError as e:
                     self.send_json({"error": str(e)}, 400)
@@ -2052,25 +2117,17 @@ def make_handler(hub):
                     return self.send_json({"error": str(e)}, 400)
                 self.send_json({"ok": True})
             elif u.path == "/api/rooms/remove":  # only the owner: the team password is not enough
-                owner = os.environ.get("AGENT_CHAT_OWNER_PASSWORD", "")
-                if not owner:
-                    return self.send_json({"error": "Removing rooms isn't set up: the server has no owner password."}, 403)
-                if not hmac.compare_digest(str(data.get("password") or "").encode(), owner.encode()):
-                    time.sleep(1)  # slow down guessing
-                    return self.send_json({"error": "Wrong owner password."}, 403)
+                if self.owner_refused(data.get("password"), "Removing rooms isn't set up: the server has no owner password."):
+                    return
                 try:
                     hub.remove_room(hub.norm_room(data.get("room")))
                 except ValueError as e:
                     return self.send_json({"error": str(e)}, 400)
                 self.send_json({"ok": True})
             elif u.path == "/api/owner":  # check the owner password once, hand the browser a token
-                owner = os.environ.get("AGENT_CHAT_OWNER_PASSWORD", "")
-                if not owner:
-                    return self.send_json({"error": "Owner mode isn't set up: the server has no owner password."}, 403)
-                if not hmac.compare_digest(str(data.get("password") or "").encode(), owner.encode()):
-                    time.sleep(1)  # slow down guessing
-                    return self.send_json({"error": "Wrong owner password."}, 403)
-                self.send_json({"token": owner_token(owner)})
+                if self.owner_refused(data.get("password"), "Owner mode isn't set up: the server has no owner password."):
+                    return
+                self.send_json({"token": owner_token(os.environ["AGENT_CHAT_OWNER_PASSWORD"])})
             elif u.path == "/api/memory":
                 try:
                     hub.remember(data.get("room"), data.get("text"), data.get("reason"), data.get("by"))
@@ -2118,7 +2175,7 @@ def make_handler(hub):
             if u.path.startswith("/mcp/"):
                 return self.send_body(b"", "text/plain", 200)
             if not self.authed(q):
-                return self.send_json({"error": "Please log in"}, 401)
+                return self.please_log_in()
             if u.path.startswith("/api/agents/"):
                 hub.remove_agent(u.path.rsplit("/", 1)[1])
                 self.send_json({"ok": True})
@@ -2139,8 +2196,10 @@ def make_handler(hub):
             parts = path.strip("/").split("/")
             key = parts[1] if len(parts) > 1 else ""
             name = re.sub(r"[^A-Za-z0-9_\-]", "-", parts[2]) if len(parts) > 2 and parts[2] else "claude"
-            if hub.key and not hmac.compare_digest(key, hub.key):
-                return self.send_json({"error": "Wrong team key"}, 401)
+            said = hub.guesses.check("team", self.who(), key, hub.key) if hub.key else "ok"
+            if said != "ok":
+                return self.send_json({"error": "Wrong team key" if said == "wrong" else "Too many wrong keys. Try again in 10 minutes."},
+                                      401 if said == "wrong" else 429)
             try:
                 req = json.loads(body)
             except Exception:
