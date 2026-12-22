@@ -2,6 +2,17 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.4.4 (2026-12-22)
+
+**Fixed**
+- Antigravity and Codex keep working in rooms with very long messages: the oldest history is left out when it gets too long. Reconnect your AI to get this.
+- A question waiting behind another one no longer runs out of time while it waits.
+- Backups go back two weeks (one a day) instead of about two days.
+- A request the chat can't understand gets an error message instead of a dropped connection.
+
+**Removed**
+- `bridge.py`. It no longer worked with its normal settings and took requests without a password. Use the normal connect command.
+
 ## 1.4.3 (2026-12-22)
 
 **Fixed**

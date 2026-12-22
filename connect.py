@@ -228,12 +228,34 @@ def files_section(files):
     return "\n".join(lines) + "\n\n"
 
 
+# Linux takes at most 128 KB as one command argument, and agy cuts long input off at the end, where the question is
+HISTORY_MAX, ONE_MAX, MESSAGE_MAX = 40_000, 10_000, 40_000  # bytes: all history, one message in it, the new message
+
+
+def cut(text, limit):
+    raw = text.encode("utf-8", "replace")
+    return text if len(raw) <= limit else raw[:limit].decode("utf-8", "ignore") + "\n(cut here: the message is too long)"
+
+
+def newest_that_fit(lines, limit=HISTORY_MAX):
+    """The newest lines that fit, oldest first, saying so if any were left out."""
+    kept, used = [], 0
+    for line in reversed(lines):
+        line = cut(line, ONE_MAX)
+        used += len(line.encode("utf-8", "replace")) + 1
+        if used > limit:
+            return ["(older messages left out)"] + kept[::-1]
+        kept.append(line)
+    return kept[::-1]
+
+
 def build_prompt(name, role, text, meta, files=None):
     agents = [a for a in meta.get("agentsInRoom", []) if a != name]
     history = meta.get("history", [])[:-1]  # last item is the new message itself
     lines = [f"[{h['sender']}{' (agent)' if h['kind'] == 'agent' else ''}]: {h['text']}"
              + (f" (attached: {', '.join(h['files'])})" if h.get("files") else "")
              for h in history if h["kind"] != "system"]
+    lines, text = newest_that_fit(lines), cut(text, MESSAGE_MAX)
     system = SYSTEM_PROMPT.format(
         name=name, room=meta.get("room", "general"),
         role=f"Your role: {role}" if role else "",
@@ -1611,7 +1633,7 @@ def send_reply(args, task_id, resp, give_up_after=900):
             post(args, "/api/agent/reply", {"taskId": task_id, "response": resp})
             return True
         except urllib.error.HTTPError as e:
-            if e.code in (401, 404):  # wrong key, or the chat already gave up on / forgot this question
+            if e.code in (401, 404, 413):  # wrong key, the chat already gave up on / forgot this question, or a far too long answer
                 print(f"  ! the chat no longer wants this answer ({e.code}).")
                 return False
         except Exception:
