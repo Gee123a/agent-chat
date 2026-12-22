@@ -29,6 +29,10 @@
     <div class="err" id="err">That password didn't work. Ask the person who shared the link.</div>
     <button type="submit">Enter the chat</button>
   </form>
-  <script>if (location.search.includes("wrong")) document.getElementById("err").style.display = "block";</script>
+  <script>
+    const err = document.getElementById("err");
+    if (location.search.includes("wait")) err.textContent = "Too many wrong passwords. Try again in 10 minutes.";
+    if (/wrong|wait/.test(location.search)) err.style.display = "block";
+  </script>
 </body>
 </html>
