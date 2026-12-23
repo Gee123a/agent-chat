@@ -2,6 +2,14 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.5.3 (2026-12-23)
+
+**Changed**
+- The model picker under an AI's name is a quiet text line ("model · Haiku 5.5 ▾") with its own menu. The current model has a check mark, and the menu works with the arrow keys and Escape.
+
+**Fixed**
+- **Start overnight mode** works when the Hours box is empty: it runs for 8 hours. Before, nothing happened.
+
 ## 1.5.2 (2026-12-22)
 
 **Fixed**

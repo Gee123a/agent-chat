@@ -2186,7 +2186,12 @@ def make_handler(hub):
             elif u.path == "/api/overnight":
                 room = re.sub(r"[^a-z0-9_\-]+", "-", (data.get("room") or "general").lower())[:40]
                 try:
-                    hub.set_overnight(room, float(data.get("hours") or 0), int(data.get("max") or 0),
+                    hours = float(data.get("hours") or 0)
+                    if data.get("stop") is True:  # the page says which button was pressed; hours alone can't (an empty box reads as 0)
+                        hours = 0
+                    elif data.get("stop") is False and hours <= 0:
+                        hours = 8
+                    hub.set_overnight(room, hours, int(data.get("max") or 0),
                                       (data.get("sender") or "someone").strip()[:40])
                 except (ValueError, TypeError, OverflowError) as e:
                     print(f"  overnight {room}: refused: {e}", flush=True)
@@ -2196,7 +2201,7 @@ def make_handler(hub):
                     traceback.print_exc()
                     return self.send_json({"error": f"Overnight mode failed: {e}"}, 500)
                 view = hub.overnight_view(room)
-                print(f"  overnight {room}: hours={data.get('hours')} -> on={view['on']}", flush=True)
+                print(f"  overnight {room}: hours={data.get('hours')} stop={data.get('stop')} -> on={view['on']}", flush=True)
                 self.send_json(view)
             elif u.path == "/api/rooms/pause":
                 try:
