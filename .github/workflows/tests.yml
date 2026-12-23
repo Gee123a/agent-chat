@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg zsh
-      - run: for t in api model files_hub files_out zip overnight autowake followup chain pause rooms version lazy_repo etiquette limits sturdy; do python3 -B tests/t_$t.py || exit 1; done
+      - run: for t in api model files_hub files_out zip overnight autowake followup chain pause rooms version lazy_repo etiquette limits sturdy model_pick night_start; do python3 -B tests/t_$t.py || exit 1; done
   mac:  # connector and Claude app bridge
     runs-on: macos-latest
     steps:
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg zsh
       - run: npm install --no-audit --no-fund
-      - run: for t in app_button files history_model_wheel reply overnight side viewer; do node tests/$t.cjs || exit 1; done
+      - run: for t in app_button files history_model_wheel reply overnight side viewer model_pick; do node tests/$t.cjs || exit 1; done
   tests:  # the one check branch protection asks for
     if: always()
     needs: [server, mac, page, windows]

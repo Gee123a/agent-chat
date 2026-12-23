@@ -79,6 +79,19 @@
   .item .acc { font-size: 11px; margin-left: 2px; }
   .item .acc.low { color: #b3261e; font-weight: 600; }
   .item.static { cursor: default; }
+  .mline { flex-basis: 100%; padding-left: 34px; margin-top: 1px; }
+  .mbtn { all: unset; cursor: pointer; font-size: 11px; color: var(--muted); }
+  .mbtn b { font-weight: 400; color: var(--ink); border-bottom: 1px dotted var(--muted); }
+  .mbtn:hover b { border-bottom-style: solid; }
+  .mbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+  .mmenu { position: fixed; z-index: 60; min-width: 190px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.18); font-size: 12px; }
+  .mitem { all: unset; box-sizing: border-box; display: flex; width: 100%; gap: 10px; align-items: center; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+  .mitem:hover, .mitem:focus-visible { background: var(--line); }
+  .mitem small, .mitem .ck { margin-left: auto; }
+  .mitem small { color: var(--muted); font-size: 11px; }
+  .mitem small + .ck { margin-left: 0; }
+  .mitem.muted { color: var(--muted); }
+  .mmenu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
   .item.static:hover { background: none; }
   .btn.warn { border-color: #e2a58f; color: #b3261e; background: #fdf0eb; }
   .plan { border: 1px solid var(--line); border-radius: 14px; background: #fff; padding: 12px 14px; margin-bottom: 12px; }
@@ -322,7 +335,7 @@
       <div class="small" id="ownerMsg" role="status" style="color:var(--accent)"></div>
     </details>
     <div class="small">You're chatting as <b id="meLabel"></b> · <a href="#" id="rename" style="color:inherit">change</a></div>
-    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.5.2 · What's new</a></div>
+    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.5.3 · What's new</a></div>
     <details style="margin-top:10px">
       <summary>Advanced: add an A2A agent by URL</summary>
       <div class="row"><input id="agentUrl" class="field" placeholder="http://100.x.x.x:9001"><button class="btn ghost" id="addAgent">Add</button></div>
@@ -1021,7 +1034,43 @@ function renderRoomPick() {
   const all = document.createElement("option"); all.value = "__all"; all.textContent = "Every room"; sel.appendChild(all);
   sel.value = room;
 }
+let modelMenu = null;
+function closeModelMenu() { if (modelMenu) { const a = modelMenu.anchor; modelMenu.remove(); modelMenu = null; a.setAttribute("aria-expanded", "false"); } }
+async function pickModel(name, v) {
+  if (v === "__other") { v = (prompt("Model name (letters, numbers, . _ : / -):") || "").trim(); if (!v) return; }
+  closeModelMenu();
+  try { await api("/api/agents/model", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, model: v }) }, 20000); } catch (e) {}
+}
+function openModelMenu(anchor, name, now, items) {
+  const same = modelMenu && modelMenu.anchor === anchor; closeModelMenu(); if (same) return;
+  const m = document.createElement("div"); m.className = "mmenu"; m.setAttribute("role", "menu"); m.anchor = anchor;
+  const item = (v, label, hint, muted) => {
+    const x = document.createElement("button"); x.type = "button"; x.setAttribute("role", "menuitem");
+    x.className = "mitem" + (v === now ? " on" : "") + (muted ? " muted" : ""); x.append(label);
+    if (hint) { const s = document.createElement("small"); s.textContent = hint; x.append(s); }
+    if (!muted && v === now) { const c = document.createElement("span"); c.className = "ck"; c.textContent = "✓"; x.append(c); }
+    x.onclick = () => pickModel(name, v); m.append(x);
+  };
+  const rule = () => m.append(document.createElement("hr"));
+  item(items[0][0], items[0][1], items[0][2]); rule();
+  for (const [v, l] of items.slice(1)) item(v, l, "");
+  rule(); item("__other", "Other…", "", true);
+  document.body.append(m); modelMenu = m; anchor.setAttribute("aria-expanded", "true");
+  const r = anchor.getBoundingClientRect(), h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + "px";
+  m.style.top = (r.bottom + 4 + h > innerHeight && r.top - h - 4 > 0 ? r.top - h - 4 : r.bottom + 4) + "px";
+  (m.querySelector(".on") || m.querySelector(".mitem")).focus();
+  m.onkeydown = (e) => {
+    const all = [...m.querySelectorAll(".mitem")], at = all.indexOf(document.activeElement);
+    if (e.key === "ArrowDown") { all[(at + 1) % all.length].focus(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { all[(at - 1 + all.length) % all.length].focus(); e.preventDefault(); }
+    else if (e.key === "Escape") { closeModelMenu(); anchor.focus(); }
+  };
+}
+document.addEventListener("click", (e) => { if (modelMenu && !modelMenu.contains(e.target)) closeModelMenu(); });
+addEventListener("resize", closeModelMenu); $("agents").closest("aside")?.addEventListener("scroll", closeModelMenu);
 function drawAgents() {
+  closeModelMenu();
   const here = roomAgents();
   $("agents").innerHTML = here.length ? "" : `<div class="small">${agents.length ? "No AIs in this room yet. Add one below." : "No AIs yet. Click <b>Connect your AI</b> above."}</div>`;
   for (const a of here) {
@@ -1042,6 +1091,7 @@ function drawAgents() {
       ac.title = a.card.access === "full" ? "Full access: can edit files and run commands" : "Limited: it may be blocked from running commands. Reconnect it with --full-access.";
       d.append(ac);
     }
+    d.append(dot);  // on the name row, so nothing sits between the repo line and the model line
     if (a.card.repo || teamRepo) {
       const r = document.createElement("span"); r.className = "repo";
       let t = a.card.repo || "no repo yet";
@@ -1050,24 +1100,20 @@ function drawAgents() {
       else if (teamRepo) t = `gets ${shortRepo(teamRepo)} when first asked`;
       r.textContent = t; d.title += "\nrepo: " + t; d.append(r);
     }
-    d.append(dot);
     const choices = (a.card.models || []).length ? a.card.models.map((m) => [m, m]) : MODELS[a.card.backend === "claude-code" ? "claude" : a.card.backend];  // what its own tool lists, else the connect dialog's list
     if (choices) {  // pick the model it uses from its next message on
-      const row = document.createElement("span"); row.style.cssText = "flex-basis:100%;padding-left:34px";
-      const sel = document.createElement("select"); sel.className = "small"; sel.title = "Model for its next messages";
-      sel.style.cssText = "max-width:100%;background:transparent;color:inherit;border:1px solid #3b3b3b;border-radius:6px;font-size:11px;padding:1px 4px";
-      const now = a.model || ""; const list = choices.filter((c) => c[0] && c[0] !== "__custom"); if (now && !list.some((c) => c[0] === now)) list.push([now, now]);
-      sel.append(new Option("model: " + (a.card.model && a.card.model !== "default" ? a.card.model + " (started with)" : "its own default"), ""));
-      for (const [v, label] of list) sel.append(new Option("model: " + label, v));
-      sel.append(new Option("other…", "__other"));
-      sel.value = now;
-      sel.onchange = async () => {
-        let v = sel.value;
-        if (v === "__other") { v = (prompt("Model name (letters, numbers, . _ : / -):") || "").trim(); if (!v) { sel.value = now; return; } }
-        try { await api("/api/agents/model", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: a.name, model: v }) }, 20000); }
-        catch (e) { sel.value = now; }
-      };
-      row.append(sel); d.style.flexWrap = "wrap"; d.append(row);
+      const now = a.model || "", short = (l) => l.replace(/\s*\((most capable|balanced|fastest, cheapest)\)$/, "");
+      const list = choices.filter((c) => c[0] && c[0] !== "__custom").map((c) => [c[0], short(c[1])]);
+      if (now && !list.some((c) => c[0] === now)) list.push([now, now]);
+      const started = a.card.model && a.card.model !== "default" ? a.card.model : "";
+      const startedLabel = started ? (list.find((c) => c[0] === started) || [0, started])[1] : "";
+      const cur = now ? list.find((c) => c[0] === now)[1] : startedLabel || "its own default";
+      const line = document.createElement("div"); line.className = "mline";
+      const btn = document.createElement("button"); btn.type = "button"; btn.className = "mbtn"; btn.title = "Model for its next messages";
+      btn.setAttribute("aria-haspopup", "menu");
+      const b = document.createElement("b"); b.textContent = cur; btn.append("model · ", b, " ▾");
+      btn.onclick = (e) => { e.stopPropagation(); openModelMenu(btn, a.name, now, [["", "Its own default", startedLabel], ...list]); };
+      line.append(btn); d.style.flexWrap = "wrap"; d.append(line);
     }
     if (a.task) {  // on its own line, so it never squeezes the AI's name
       const k = document.createElement("span"); k.className = "repo"; k.textContent = "▸ " + a.task;
@@ -1394,7 +1440,7 @@ $("draftBtn").onclick = () => busy($("draftBtn"), "Asking…", async () => {
 $("nightBtn").onclick = () => busy($("nightBtn"), "Saving…", async () => {
   try {
     const r = await api("/api/overnight", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ room, sender: me || "someone", hours: night.on ? 0 : +$("nightHours").value, max: +$("nightMax").value || 0 }) }, 20000);
+      body: JSON.stringify({ room, sender: me || "someone", stop: !!night.on, hours: +$("nightHours").value || 8, max: +$("nightMax").value || 0 }) }, 20000);
     const j = await r.json();
     if (!r.ok) { $("nightErr").textContent = j.error; return; }
     setTimeout(() => showNight(j));  // after busy() has put the old button label back
