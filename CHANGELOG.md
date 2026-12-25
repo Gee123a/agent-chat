@@ -2,6 +2,11 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.5.4 (2026-12-25)
+
+**Fixed**
+- Under an AI's name you only see the repo of the room you are in. Before, a repo it had opened for another room showed up everywhere, even in a room without a repo.
+
 ## 1.5.3 (2026-12-23)
 
 **Changed**
