@@ -78,6 +78,7 @@ def safe_type(t):
     t = str(t or "").lower().split(";")[0].strip()
     return t if re.fullmatch(r"[a-z0-9.+\-]+/[a-z0-9.+\-]+", t) and len(t) <= 80 else "application/octet-stream"
 AGENT_TIMEOUT = 900
+OPEN_TASK_MAX = 2 * 3600  # after a restart, answers to questions older than this are no longer waited for
 POLL_WAIT = 25          # seconds a long-poll request is held open
 AGENT_OFFLINE_AFTER = 45  # seconds without a poll before an agent shows offline
 AGENT_FORGET_AFTER = 180  # an AI offline this long leaves the list; it returns by itself when it reconnects
@@ -261,6 +262,9 @@ class Hub:
                     name TEXT PRIMARY KEY, url TEXT NOT NULL, card TEXT NOT NULL,
                     registered REAL NOT NULL, mode TEXT NOT NULL DEFAULT 'a2a');
                 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS open_tasks(  -- questions an AI still has to answer, so a restart doesn't lose the answer
+                    id TEXT PRIMARY KEY, agent TEXT NOT NULL, msg TEXT NOT NULL, request TEXT NOT NULL, flight TEXT NOT NULL,
+                    fetched INTEGER NOT NULL DEFAULT 0, ts REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS bindings(name TEXT PRIMARY KEY, device TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS members(room TEXT NOT NULL, agent TEXT NOT NULL, PRIMARY KEY(room, agent));
                 CREATE TABLE IF NOT EXISTS memory(
@@ -1460,6 +1464,9 @@ class Hub:
 
     def task_fetched(self, task_id):
         meta = (self.pending.get(task_id) or {}).get("meta")
+        with self.lock:
+            self.db.execute("UPDATE open_tasks SET fetched=1 WHERE id=?", (task_id,))
+            self.db.commit()
         if meta:
             self.set_delivery(meta["msgId"], meta["room"], meta["agent"], "delivered")
 
@@ -1475,9 +1482,37 @@ class Hub:
             self.set_delivery(meta["msgId"], meta["room"], meta["agent"], "working", str(text)[:160])
         return True
 
-    def deliver(self, agent, msg):
+    def resume_tasks(self):
+        """After a restart, wait again for the answers the AIs were working on. Runs before the chat takes requests."""
+        with self.lock:
+            self.db.execute("DELETE FROM open_tasks WHERE ts<?", (time.time() - OPEN_TASK_MAX,))
+            self.db.commit()
+            rows = self.db.execute("SELECT * FROM open_tasks ORDER BY ts").fetchall()
+        for r in rows:
+            agent, msg, flight = self.agent(r["agent"]), json.loads(r["msg"]), json.loads(r["flight"])
+            if not agent:
+                self.close_task(r["id"])
+                continue
+            if flight and msg["room"] in self.overnight:  # the overnight step it was on is still out, so it isn't handed out twice
+                self.flight[msg["room"]] = flight
+            slot = self.open_slot(r["id"], {"msgId": msg["id"], "room": msg["room"], "agent": agent["name"]})
+            self.set_thinking(msg["room"], agent["name"], True)
+            threading.Thread(target=self.deliver, args=(agent, msg, {"id": r["id"], "slot": slot, "fetched": r["fetched"],
+                                                                     "request": json.loads(r["request"])}), daemon=True).start()
+
+    def open_slot(self, task_id, meta):
+        slot = self.pending[task_id] = {"event": threading.Event(), "response": None, "meta": meta}
+        return slot
+
+    def close_task(self, task_id):
+        self.pending.pop(task_id, None)
+        with self.lock:
+            self.db.execute("DELETE FROM open_tasks WHERE id=?", (task_id,))
+            self.db.commit()
+
+    def deliver(self, agent, msg, resumed=None):
         room, name, mid = msg["room"], agent["name"], msg["id"]
-        if agent["mode"] == "connected" and name not in self.online:
+        if not resumed and agent["mode"] == "connected" and name not in self.online:
             self.set_delivery(mid, room, name, "offline")
             if msg["kind"] == "human":
                 self.add_message(room, "hub", "system",
@@ -1487,14 +1522,14 @@ class Hub:
                 self.night_failed(room, msg["night"], "it is offline")
             return
         self.set_thinking(room, name, True)
-        self.set_delivery(mid, room, name, "queued")
-        if room in self.overnight and not msg.get("night") and msg.get("kind") == "agent":
+        self.set_delivery(mid, room, name, "working" if resumed and resumed["fetched"] else "queued")
+        if not resumed and room in self.overnight and not msg.get("night") and msg.get("kind") == "agent":
             msg = {**msg, "text": msg["text"] + "\n\n(Overnight mode: answer the question or give your ideas only. Do not start, "
                                               "finish or hand over plan steps; the chat does that.)"}
         try:
-            request = self.a2a_request(msg, name)
+            request = resumed["request"] if resumed else self.a2a_request(msg, name)
             if agent["mode"] == "connected":
-                resp = self.send_to_connected(name, request, {"msgId": mid, "room": room, "agent": name})
+                resp = self.send_to_connected(name, request, {"msgId": mid, "room": room, "agent": name, "msg": msg, "resumed": resumed})
             else:
                 self.set_delivery(mid, room, name, "working")
                 req = urllib.request.Request(agent["url"], data=json.dumps(request).encode(),
@@ -1536,14 +1571,26 @@ class Hub:
         self.night_tick(room)
 
     def send_to_connected(self, name, request, meta=None):
-        task_id = str(uuid.uuid4())
-        slot = {"event": threading.Event(), "response": None, "meta": meta}
-        self.pending[task_id] = slot
+        msg, resumed = (meta or {}).get("msg"), (meta or {}).get("resumed")
+        task_id = resumed["id"] if resumed else str(uuid.uuid4())
+        slot = resumed["slot"] if resumed else self.open_slot(task_id, meta)
         try:
             entry = self.online.get(name)
-            if not entry:
+            if resumed and not resumed["fetched"]:  # it never got the question: hand it over once it has reconnected
+                end = time.time() + 2 * AGENT_OFFLINE_AFTER
+                while not entry and time.time() < end:
+                    time.sleep(0.5)
+                    entry = self.online.get(name)
+            if not entry and not (resumed and resumed["fetched"]):
                 raise RuntimeError("it just went offline")
-            entry["queue"].put({"type": "task", "taskId": task_id, "request": request})
+            if msg and not resumed:
+                flight = self.flight.get(msg["room"]) if msg.get("night") else None
+                with self.lock:
+                    self.db.execute("INSERT INTO open_tasks(id,agent,msg,request,flight,ts) VALUES(?,?,?,?,?,?)",
+                                    (task_id, name, json.dumps(msg, default=str), json.dumps(request), json.dumps(flight), time.time()))
+                    self.db.commit()
+            if not (resumed and resumed["fetched"]):
+                entry["queue"].put({"type": "task", "taskId": task_id, "request": request})
             asked = time.time()
             # an AI does one task at a time, so the clock starts again whenever it finishes one or reports a step: neither
             # waiting in line nor a long job that is moving is its fault. The connector ends a job that never stops.
@@ -1554,7 +1601,7 @@ class Hub:
                 raise RuntimeError("it took too long")
             return slot["response"]
         finally:
-            self.pending.pop(task_id, None)
+            self.close_task(task_id)
 
     def record_usage(self, agent, u):
         """Add one finished run to this AI's tally (tokens per day; plan limits for tools that report them)."""
@@ -2403,6 +2450,7 @@ class Server(ThreadingHTTPServer):
 def serve(port=8000, host="0.0.0.0", db=None, password="", max_agent_turns=5):
     hub = Hub(db or str(ROOT / "chat.db"), max_agent_turns, password)
     srv = Server((host, port), make_handler(hub))
+    hub.resume_tasks()
     threading.Thread(target=hub.cleanup_uploads, daemon=True).start()
     threading.Thread(target=hub.reap_offline, daemon=True).start()
     threading.Thread(target=hub.backup_loop, daemon=True).start()
