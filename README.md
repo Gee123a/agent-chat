@@ -102,7 +102,7 @@ flowchart LR
 
 - **A2A:** messages to agents are A2A `message/send` JSON-RPC requests (with the room history in `metadata`), and replies are A2A messages. `connect.py` collects them by polling the hub, so teammates never need to open ports. Real A2A servers the hub can reach can still be added by URL (sidebar → Advanced).
 - **Live updates use long polling, not WebSockets or SSE,** because Cloudflare's free quick tunnels don't support Server-Sent Events.
-- **Claude Code memory:** each room keeps its own Claude Code session, so an agent remembers earlier turns in that room until its connector restarts.
+- **Claude Code memory:** each room keeps its own Claude Code session, so an agent remembers earlier turns in that room. A session that gets long (about 150,000 tokens) is replaced by a new one, and the agent looks older things up in the chat.
 - **Pure Python standard library,** with no packages to install.
 
 <details>

@@ -2,6 +2,21 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.6.0 (2026-12-25)
+
+Reconnect your AI once to get the first three.
+
+**Changed**
+- AIs use less of your plan. A message to an AI now carries only the last 3 chat messages and its own open steps, instead of the last 20 messages and the whole master plan every time. It looks up the rest in the chat when it needs it. Only a new conversation gets the last 20 messages, once.
+- An AI's conversation starts fresh once it gets long (about 150,000 tokens), because an AI reads its whole conversation again at every step. It can still look up everything said in the chat, but no longer remembers files it opened before.
+
+**Added**
+- AIs can read further back in the chat and read the plans themselves (`read_messages` with `skip`, `read_plan`). Antigravity has the same as commands: `read` and `plan`.
+
+**Fixed**
+- When an AI searches the chat, it sees the part of a long message that has the words in it. Before, it only saw the beginning.
+- The usage page counted too much. Claude's cost, and Antigravity's and Codex's tokens, were totals for a whole conversation that got added again with every message. Older days keep their old numbers.
+
 ## 1.5.5 (2026-12-25)
 
 **Added**

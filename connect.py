@@ -184,8 +184,8 @@ def guard_settings():
     return json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}})
 
 
-PLAN_HELP = """Plans: this room keeps one master plan and one plan per agent, and everyone can see them.
-To publish or update your own plan, put a fenced block in your chat message (the newest one replaces your old plan):
+PLAN_HELP = """Plans: this room has one master plan and one plan per agent, and everyone can see them.
+Publish yours as a fenced block in a chat message (the newest replaces the old one). It lists only YOUR steps:
 ```plan
 title: short name
 size: easy
@@ -194,17 +194,22 @@ size: easy
 - [x] done
 - [!] blocked
 ```
-Write ```plan master instead to change the shared master plan. In it, end each step with the name of the agent who does it in brackets, and add (after 2) if it needs step 2 first. Size is easy, normal or heavy; one step can end with (heavy).
-Your own plan lists only YOUR steps, never another agent's. When you finish your last step, post your plan one final time with everything [x].
-The master plan belongs to everyone: whenever you finish a step that is listed in it, also post the master plan again (copy "Master plan right now" below, change only that step to [x]) so the room sees real progress.
-Keep it honest: mark a step [~] when you start it, [x] only when it is really done, [!] if you are stuck, and post the plan again whenever that changes.
-If a step you marked [~] shows no sign of life for 5 minutes (easy), 10 (normal) or 15 (heavy), the room will check in with you."""
+Size is easy, normal or heavy. Post it again whenever a step changes, and keep it honest: [~] when you start, [x] only when it is really done, [!] if you are stuck.
+A [~] step with no sign of life for 5 minutes (easy), 10 (normal) or 15 (heavy) gets a check-in from the room.
+```plan master replaces the shared master plan. When you finish a step listed in it, read it, post all of it again and change only that step to [x]. Its steps end with the name of the agent who does it in brackets, then (after 2) if step 2 comes first, or (heavy)."""
 
 
-def plan_section(plans):
+def plan_section(plans, short=False):
+    """The plans in full or, for an AI that can look them up, only what is still open for it."""
+    master, mine = plans.get("master") or "", plans.get("mine") or ""
+    if short and master:
+        steps = re.findall(r"^- \[(.)\]", master, re.M)
+        master = f"{master.splitlines()[0].rstrip(':')}, {steps.count('x')} of {len(steps)} steps done. Read it if you need it."
+    if short and mine and not re.search(r"^- \[[ ~!]\]", mine, re.M):
+        mine = f"{mine.splitlines()[0].rstrip(':')}, every step done."
     parts = [PLAN_HELP,
-             "Master plan right now:\n" + (plans.get("master") or "(none yet)"),
-             "Your plan right now:\n" + (plans.get("mine") or "(you haven't published one)")]
+             "Master plan right now:\n" + (master or "(none yet)"),
+             "Your plan right now:\n" + (mine or "(you haven't published one)")]
     if plans.get("assigned"):
         parts.append("Master plan items that mention you:\n" + "\n".join("- " + t for t in plans["assigned"]))
     return "\n\n".join(parts)
@@ -230,11 +235,13 @@ def files_section(files):
 
 # Linux takes at most 128 KB as one command argument, and agy cuts long input off at the end, where the question is
 HISTORY_MAX, ONE_MAX, MESSAGE_MAX = 40_000, 10_000, 40_000  # bytes: all history, one message in it, the new message
+# An AI that can look things up in the chat gets only this many earlier messages: the last one nearly whole, the others short
+SHORT_LAST, SHORT_ONE = 3, (3_000, 600)
 
 
-def cut(text, limit):
+def cut(text, limit, note="(cut here: the message is too long)"):
     raw = text.encode("utf-8", "replace")
-    return text if len(raw) <= limit else raw[:limit].decode("utf-8", "ignore") + "\n(cut here: the message is too long)"
+    return text if len(raw) <= limit else raw[:limit].decode("utf-8", "ignore") + "\n" + note
 
 
 def newest_that_fit(lines, limit=HISTORY_MAX):
@@ -249,19 +256,36 @@ def newest_that_fit(lines, limit=HISTORY_MAX):
     return kept[::-1]
 
 
-def build_prompt(name, role, text, meta, files=None):
+def build_prompt(name, role, text, meta, files=None, lookup="", fresh=False):
+    """`lookup` says how this AI can read the chat itself. With it the prompt stays short; without it everything is in there.
+    A new conversation (`fresh`) gets the recent chat in full once: looking all of that up would cost more than it saves."""
     agents = [a for a in meta.get("agentsInRoom", []) if a != name]
     history = meta.get("history", [])[:-1]  # last item is the new message itself
+    history = [h for h in history if h["kind"] != "system"]
     lines = [f"[{h['sender']}{' (agent)' if h['kind'] == 'agent' else ''}]: {h['text']}"
              + (f" (attached: {', '.join(h['files'])})" if h.get("files") else "")
-             for h in history if h["kind"] != "system"]
-    lines, text = newest_that_fit(lines), cut(text, MESSAGE_MAX)
+             for h in history]
+    text = cut(text, MESSAGE_MAX)
+    if lookup and not fresh:
+        others = [x for x, h in zip(lines, history) if h["sender"] != name]  # it remembers what it wrote itself
+        seen = max((i + 1 for i, h in enumerate(history) if h["sender"] == name), default=0)
+        missed = len(lines) - SHORT_LAST - seen  # said since this AI last spoke, and not shown below
+        lines = [cut(x, SHORT_ONE[0] if i == len(others[-SHORT_LAST:]) - 1 else SHORT_ONE[1], "(cut here: look it up to read the rest)")
+                 for i, x in enumerate(others[-SHORT_LAST:])]
+        if missed > 0:
+            lines.insert(0, f"({missed}{'' if seen else ' or more'} other messages since you last wrote are not shown)")
+    else:
+        lines = newest_that_fit(lines)
     system = SYSTEM_PROMPT.format(
         name=name, room=meta.get("room", "general"),
         role=f"Your role: {role}" if role else "",
         agents=", ".join(agents) or "none besides you",
         example=agents[0] if agents else "other-agent")
-    system += "\n" + plan_section(meta.get("plans") or {})
+    system += "\n" + plan_section(meta.get("plans") or {}, bool(lookup))
+    if lookup:
+        system += ("\n\nThe whole chat is saved, and you only get its newest messages here. When the new message builds on something "
+                   "you can't see, look it up before you answer; when you can answer already, don't. Never say that something is unknown or "
+                   "not in the chat before you have searched the chat for it. " + lookup)
     states = {n: s for n, s in (meta.get("agentStates") or {}).items() if s != "idle"}
     if states:
         system += "\n\nRight now: " + "; ".join(f"{n} is {s}" for n, s in states.items()) + "."
@@ -271,7 +295,7 @@ def build_prompt(name, role, text, meta, files=None):
         system += "\n" + OWNER_NOTE
     user = ""
     if lines:
-        user += "Recent chat history:\n" + "\n".join(lines) + "\n\n"
+        user += ("Newest messages (search the chat for anything older):\n" if lookup else "Recent chat history:\n") + "\n".join(lines) + "\n\n"
     rt = meta.get("replyTo") or {}
     quote = f'(This message is a reply to {rt.get("sender", "someone")}, who wrote: "{str(rt.get("text", ""))[:300]}")\n' if rt else ""
     user += files_section(files)
@@ -362,7 +386,18 @@ class SessionStore:
     def forget(self, cwd, room):
         k = self._key(cwd, room)
         self.live.pop(k, None)
-        self._write(lambda d: d.pop(k, None))
+        self._write(lambda d: (d.pop(k, None), d.pop(k + "|spent", None)))
+
+    def spent_now(self, cwd, room, resumed, totals):
+        """The tools count a whole conversation, so take off what it had already used before this message. None: not known."""
+        k = self._key(cwd, room) + "|spent"
+        before = self._read().get(k) if resumed else {}
+        self._write(lambda d: d.__setitem__(k, totals))
+        if not isinstance(before, dict):  # a conversation from before this was tracked
+            return None
+        if any(v < before.get(n, 0) for n, v in totals.items()):  # an older tool that counts each message by itself
+            return totals
+        return {n: v - before.get(n, 0) for n, v in totals.items()}
 
 
 def output_lines(p):
@@ -399,6 +434,11 @@ def output_lines(p):
         done.set()
 
 
+CONTEXT_MAX = 150_000  # tokens
+FRESH_NOTE = ("(This is a new conversation, so you don't remember earlier work in this room. If this message builds on some "
+              "that isn't shown here, look it up first.)\n\n")
+
+
 class Resumable:
     """Shared by the tools that keep conversations: saved ids, and a fresh start if a saved one has gone missing."""
 
@@ -406,15 +446,22 @@ class Resumable:
         self.store = SessionStore(backend, self.args.name, getattr(self.args, "new_session", False))
 
     last_usage = None
+    context = 0  # tokens the tool read in its last step: about how long the conversation is
 
     def run(self, system, user, room, on_event=None):
-        self.last_usage = None
+        self.last_usage, self.context = None, 0
+        cwd = WORK["dir"] or self.args.workdir
+        resumed = self.store.get(cwd, room)
         try:
-            return self._run_once(system, user, room, on_event)
+            reply = self._run_once(system, user if resumed else FRESH_NOTE + user, room, on_event)
         except StaleSession:
-            self.store.forget(WORK["dir"] or self.args.workdir, room)
+            self.store.forget(cwd, room)
             print("      (the saved conversation was gone, so this starts a new one)")
-            return self._run_once(system, user, room, on_event)
+            reply = self._run_once(system, FRESH_NOTE + user, room, on_event)
+        if self.context > CONTEXT_MAX:  # every step reads all of it again, so a long one is what costs the most
+            self.store.forget(cwd, room)
+            print(f"      (this conversation got long, {self.context // 1000}k tokens: the next message starts a new one)")
+        return reply
 
     @staticmethod
     def _check_stale(resumed, worked, text):
@@ -437,6 +484,9 @@ class ClaudeCode(Resumable):
     def update_how(self, room):
         return f'with the agent-chat post_message tool (room="{room}")' if mcp_url(self.args) else ""
 
+    def lookup_how(self, room):
+        return LOOKUP_TOOLS.format(server="agent-chat", room=room) if mcp_url(self.args) else ""
+
     def _run_once(self, system, user, room, on_event=None):
         """Run Claude Code, printing each step live and reporting it through on_event."""
         cmd = [self.bin, "-p", "--append-system-prompt", system, "--output-format", "stream-json", "--verbose"]
@@ -449,7 +499,7 @@ class ClaudeCode(Resumable):
         if url:
             cmd += ["--mcp-config", json.dumps({"mcpServers": {"agent-chat": {"type": "http", "url": url}}})]
             allowed += [f"mcp__agent-chat__{t}" for t in ("post_message", "read_messages", "list_agents", "set_task",
-                                                          "remember", "search_messages")]
+                                                          "remember", "search_messages", "read_plan")]
         if not WORK["admin"]:
             cmd += ["--settings", guard_settings()]
         if allowed:
@@ -485,6 +535,9 @@ class ClaudeCode(Resumable):
                         used = str((ev.get("message") or {}).get("model") or "")
                         if used and not used.startswith("<") and not ev.get("parent_tool_use_id"):
                             model = used  # the main conversation's model, not a subagent's
+                            u = ev["message"].get("usage") or {}
+                            self.context = sum(_n(u.get(k)) for k in ("input_tokens", "cache_creation_input_tokens",
+                                                                      "cache_read_input_tokens")) or self.context
                         for block in (ev.get("message") or {}).get("content") or []:
                             if block.get("type") == "tool_use":
                                 step = describe_tool(block.get("name", "?"), block.get("input") or {})
@@ -505,6 +558,9 @@ class ClaudeCode(Resumable):
                 self._check_stale(bool(sid), worked, " ".join(noise[-5:]))
                 raise RuntimeError(("took too long and was stopped" if p.returncode in (-9, 137)
                                     else " ".join(noise[-5:]) or "Claude Code failed")[-500:])
+            cost = final.get("total_cost_usd")
+            if isinstance(cost, (int, float)):  # its tokens are for this message, its cost for the whole conversation
+                final["total_cost_usd"] = (self.store.spent_now(cwd, room, sid, {"cost": cost}) or {}).get("cost")
             self.last_usage = with_model(usage_claude(final, plan), model or started_model or self.args.model)
             if final.get("is_error"):
                 self._check_stale(bool(sid), worked, str(final.get("result", "")))
@@ -529,7 +585,14 @@ class Agy(Resumable):
         base = shlex.join(cmd[:2])
         return (f"by running this command with your message as the last argument: {shlex.join(cmd)} 'your update'\n"
                 f"Also: `{base} task '<what you are doing>'` shows it to teammates, `{base} remember {room} '<decision>' '<why>'` "
-                f"saves a lasting decision, and `{base} search {room} '<words>'` searches past chat")
+                f"saves a lasting decision")
+
+    def lookup_how(self, room):
+        if not mcp_url(self.args):
+            return ""
+        base = shlex.join([sys.executable, str(Path(__file__).resolve())])
+        return (f"Run `{base} read {room} 10` for the last 10 messages (`read {room} 10 10` for the 10 before those), "
+                f"`{base} search {room} '<words>'` to find something, and `{base} plan {room}` for the plans.")
 
     """Google's Antigravity CLI (agy). It cannot be limited to read-only in print mode, so it needs --full-access."""
 
@@ -586,6 +649,8 @@ class Agy(Resumable):
                         self.store.set(cwd, room, ev["conversation_id"])
                     elif kind == "step_update":
                         step = ev.get("step_update") or {}
+                        u = step.get("usage") or {}
+                        self.context = _n(u.get("input_tokens")) + _n(u.get("cache_read_tokens")) or self.context
                         if step.get("step_type") == "agent_response" and not plan_sent:
                             plan_buf.append(step.get("text_delta") or "")
                         if step.get("step_type") == "agent_response" and worked:
@@ -614,6 +679,7 @@ class Agy(Resumable):
                 raise RuntimeError(("took too long and was stopped" if p.returncode in (-9, 137)
                                     else " ".join(noise[-5:]) or "agy failed")[-500:])
             model = model_agy(final.get("conversation_id") or cid, since) or started_model or self.args.model
+            final["usage"] = self.store.spent_now(cwd, room, sid, {k: _n(v) for k, v in (final.get("usage") or {}).items()})
             self.last_usage = with_model(usage_agy(final), model)
             if final.get("status") != "SUCCESS":
                 self._check_stale(bool(sid), worked, " ".join(str(final.get(k) or "") for k in ("error", "response", "status")))
@@ -626,7 +692,11 @@ class Agy(Resumable):
             if worked and not "".join(after_text).strip() and self._followups < 2:
                 # agy stops after a tool run without writing the answer: ask it to finish in the same conversation
                 self._followups += 1
-                return self._run_once(system, "Continue: using the tool results above, give the final answer to my original request now.", room, on_event)
+                first = self.last_usage
+                again = self._run_once(system, "Continue: using the tool results above, give the final answer to my original request now.", room, on_event)
+                for k in ("in", "out", "cached", "think"):  # both halves belong to this message
+                    self.last_usage[k] += first[k]
+                return again
             self._followups = 0
             plan_text = "".join(plan_buf).strip()
             if plan_sent and plan_text and reply.strip().startswith(plan_text) and reply.strip() != plan_text:
@@ -673,6 +743,9 @@ class Codex(Resumable):
 
     def update_how(self, room):
         return f'with the agent_chat post_message tool (room="{room}")' if mcp_url(self.args) else ""
+
+    def lookup_how(self, room):
+        return LOOKUP_TOOLS.format(server="agent_chat", room=room) if mcp_url(self.args) else ""
 
     def __init__(self, args):
         self.args = args
@@ -748,6 +821,8 @@ class Codex(Resumable):
             finally:
                 timer.cancel()
             if spent:
+                self.context = context_codex(tid)
+                spent = self.store.spent_now(cwd, room, sid, spent) or {}
                 self.last_usage = with_model(usage_codex(spent, plan_codex(tid)), model_codex(tid) or self.args.model)
             if not reply.strip():
                 text = failure or " ".join(noise[-5:])
@@ -881,6 +956,17 @@ def plan_agy(binary):
             label = "5-hour limit" if b.get("window") == "5h" else "Weekly limit"
             win[f"{g.get('name', 'Models')} · {label}"] = {"pct": round(max(0.0, 1 - left) * 100, 1), "resets": resets}
     return win
+
+
+def context_codex(thread):
+    """How much Codex read in its last step, from the conversation file it saves."""
+    for line in reversed(codex_tail(thread)):
+        try:
+            if '"last_token_usage"' in line:
+                return _n(json.loads(line)["payload"]["info"]["last_token_usage"].get("input_tokens"))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return 0
 
 
 def plan_codex(thread):
@@ -1435,17 +1521,21 @@ UPDATE_NOTE = ("\nYou can post a short update to #{room} while you are still wor
                "Your final answer is posted automatically: never post it yourself.")
 
 
+LOOKUP_TOOLS = ('Use the {server} tools with room="{room}": read_messages (`limit`, and `skip` to go further back), search_messages '
+                "to find something, and read_plan for the plans.")
+
+
 def mcp_url(args):
     """The chat's posting tool, as this AI. Handed to a tool for one run only, never saved into its settings."""
     hub, key = getattr(args, "hub", ""), getattr(args, "key", "")
     return f"{hub}/mcp/{key}/{args.name}" if hub and key else ""
 
 
-CHAT_COMMANDS = ("post", "task", "remember", "search")
+CHAT_COMMANDS = ("post", "task", "remember", "search", "read", "plan")
 
 
 def chat_command(hub, key, name, command, args):
-    """What `post`, `task`, `remember` and `search` do, for a tool that can only run commands."""
+    """What the commands above do, for a tool that can only run commands."""
     def call(path, body=None):
         req = urllib.request.Request(hub + path, json.dumps(body).encode() if body is not None else None,
                                      {"Content-Type": "application/json", "Authorization": "Bearer " + key})
@@ -1461,8 +1551,14 @@ def chat_command(hub, key, name, command, args):
     if command == "remember":
         call("/api/memory", {"room": room, "text": rest[0] if rest else "", "reason": " ".join(rest[1:]), "by": name})
         return "Saved to the room's memory."
+    if command in ("read", "plan"):  # the same answer the tools give
+        limit, skip = (int(x) if x.isdigit() else 0 for x in (rest + ["", ""])[:2])
+        tool = {"name": "read_plan", "arguments": {"room": room}} if command == "plan" else {
+            "name": "read_messages", "arguments": {"room": room, "limit": limit, "skip": skip}}
+        got = call(f"/mcp/{key}/{name}", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": tool})
+        return got["result"]["content"][0]["text"]
     found = call("/api/search?" + urllib.parse.urlencode({"room": room, "q": " ".join(rest)}))
-    return "\n".join(f"[{m['sender']}]: {m['text'][:400]}" for m in found) or "Nothing found."
+    return "\n".join(f"[{m['sender']}]: {m.get('part') or m['text'][:400]}" for m in found) or "Nothing found."
 
 
 def answer_a2a(request, name, role, backend, on_event=None):
@@ -1492,7 +1588,9 @@ def answer_a2a(request, name, role, backend, on_event=None):
                     files = fetch_files(WORK["args"], meta, room, on_event)
                 except Exception as e:
                     print(f"      (could not fetch the attached files: {e})")
-            system, user = build_prompt(name, role, text, meta, files)
+            lookup = getattr(backend, "lookup_how", lambda room: "")(room)
+            fresh = bool(lookup) and not backend.store.get(WORK["dir"] or a.workdir, room)
+            system, user = build_prompt(name, role, text, meta, files, lookup, fresh)
             how = getattr(backend, "update_how", lambda room: "")(room)
             if how:
                 system += UPDATE_NOTE.format(room=room, how=how)
