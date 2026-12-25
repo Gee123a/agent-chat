@@ -1136,14 +1136,14 @@ class Hub:
                 listed = self.db.execute("SELECT 1 FROM agents WHERE name=?", (name,)).fetchone()
             if not listed:  # someone removed it while it was away: it is back, so take the name again
                 self.check_identity(name, device, session)
-            if not listed or repo != entry.get("repo"):  # or the AI found, cloned or switched its repo
-                entry["repo"] = repo
+            if not listed or repo != entry.get("repo") or models != entry.get("models"):  # or its repo or its tool's models changed
+                entry.update(repo=repo, models=models)
                 self.save_agent(name, "", make_card(), "connected")
             return entry["queue"]
         self.check_identity(name, device, session)
         # a new run of connect.py gets a fresh queue, so an old dead connection
         # can't swallow its messages
-        entry = {"queue": queue.Queue(), "seen": time.time(), "session": session, "repo": repo,
+        entry = {"queue": queue.Queue(), "seen": time.time(), "session": session, "repo": repo, "models": models,
                  "make_card": make_card, "device": device}
         previous = self.online.get(name)
         while previous:  # work still waiting for the connection that just died goes to the new one

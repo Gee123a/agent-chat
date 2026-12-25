@@ -1098,7 +1098,7 @@ function drawAgents() {
       const r = document.createElement("span"); r.className = "repo";
       r.textContent = t; d.title += "\nrepo: " + t; d.append(r);
     }
-    const choices = (a.card.models || []).length ? a.card.models.map((m) => [m, m]) : MODELS[a.card.backend === "claude-code" ? "claude" : a.card.backend];  // what its own tool lists, else the connect dialog's list
+    const choices = (a.card.models || []).length ? a.card.models.map((m) => [m, m]) : modelsFor(a.card.backend === "claude-code" ? "claude" : a.card.backend);  // what its own tool lists, else the connect dialog's list
     if (choices) {  // pick the model it uses from its next message on
       const now = a.model || "", short = (l) => l.replace(/\s*\((most capable|balanced|fastest, cheapest)\)$/, "");
       const list = choices.filter((c) => c[0] && c[0] !== "__custom").map((c) => [c[0], short(c[1])]);
@@ -1619,10 +1619,17 @@ $("rename").onclick = (e) => { e.preventDefault(); openWelcome(); };
 const origin = location.origin;
 let ai = "claude";  // which AI tool the connect command is for: claude or agy
 const MODELS = {
-  claude: [["", "My own default"], ["claude-opus-5-5", "Opus 5.5 (most capable)"], ["claude-sonnet-5-5", "Sonnet 5.5 (balanced)"],
-           ["claude-haiku-5-5", "Haiku 5.5 (fastest, cheapest)"], ["claude-fable-5-2", "Fable 5.2"], ["__custom", "Other…"]],
+  // the short names are Claude Code's own: each always means the newest one, so this part never goes out of date
+  claude: [["", "My own default"],
+           ["opus", "Newest Opus (most capable)", "Always the newest"], ["sonnet", "Newest Sonnet (balanced)", "Always the newest"],
+           ["haiku", "Newest Haiku (fastest, cheapest)", "Always the newest"], ["fable", "Newest Fable", "Always the newest"],
+           ["claude-opus-5-6", "Opus 5.6", "Stay on one version"], ["claude-sonnet-5-6", "Sonnet 5.6", "Stay on one version"],
+           ["claude-opus-5-5", "Opus 5.5", "Stay on one version"], ["claude-sonnet-5-5", "Sonnet 5.5", "Stay on one version"],
+           ["claude-haiku-5-5", "Haiku 5.5", "Stay on one version"], ["claude-fable-5-2", "Fable 5.2", "Stay on one version"], ["__custom", "Other…"]],
   codex: [["", "My own default"], ["__custom", "Other…"]],
-  agy: [["", "My own default"],
+  agy: [["", "My own default"],  // only until an Antigravity AI is in the chat: see modelsFor
+        ["gemini-helium-high", "Gemini Helium (High)", "Helium"], ["gemini-helium-xhigh", "Gemini Helium (XHigh)", "Helium"],
+        ["gemini-helium-medium", "Gemini Helium (Medium)", "Helium"], ["gemini-helium-low", "Gemini Helium (Low)", "Helium"],
         ["gemini-4-neon-high", "Gemini 4 Neon (High)", "Neon"], ["gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)", "Neon"],
         ["gemini-4-neon-medium", "Gemini 4 Neon (Medium)", "Neon"], ["gemini-4-neon-low", "Gemini 4 Neon (Low)", "Neon"],
         ["gemini-4-carbon-high", "Gemini 4 Carbon (High)", "Carbon"], ["gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)", "Carbon"], ["gemini-4-carbon-low", "Gemini 4 Carbon (Low)", "Carbon"],
@@ -1630,6 +1637,14 @@ const MODELS = {
         ["gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)", "Hydrogen"], ["gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)", "Hydrogen"],
         ["__custom", "Other…"]],
 };
+// Antigravity can list its own models, and every connected Antigravity AI passes that list on: use it when there is one
+function modelsFor(tool) {
+  if (tool !== "agy") return MODELS[tool];
+  const ids = [...new Set(agents.filter((a) => a.card.backend === "agy").map((a) => a.card.models || []).sort((x, y) => y.length - x.length).flat())];
+  if (!ids.length) return MODELS.agy;
+  const how = { low: " (Low)", medium: " (Medium)", high: " (High)", xhigh: " (XHigh)" };
+  return [["", "My own default"], ...ids.map((id) => [id, prettyModel(id) + (how[id.split("-").pop()] || ""), prettyModel(id)]), ["__custom", "Other…"]];
+}
 const EFFORTS = {
   claude: [["", "My own default"], ["low", "Low (quick)"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max (slowest)"]],
   codex: [["", "My own default"], ["low", "Low (quick)"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max (slowest)"]],
@@ -1641,7 +1656,7 @@ function renderEfforts() {
 }
 function renderModels() {
   const sel = $("modelPick"); sel.innerHTML = "";
-  for (const [v, label, group] of MODELS[ai]) {
+  for (const [v, label, group] of modelsFor(ai)) {
     const o = document.createElement("option"); o.value = v; o.textContent = label;
     let parent = sel;
     if (group) {
@@ -1664,7 +1679,9 @@ function fillConnect(resetNames) {
   if (!$("modelPick").options.length) renderModels();
   $("modelCustom").hidden = $("modelPick").value !== "__custom";
   const model = chosenModel();
-  $("modelHint").textContent = model ? `Your plan has to include ${model}. If it doesn't, the AI will answer with an error.` : "Uses whatever model your own tool is already set to.";
+  $("modelHint").textContent = MODELS.claude.some((m) => m[0] === model && m[2] === "Always the newest")
+    ? "The newest one your Claude Code knows. If it is an old one, run: claude update. Your plan has to include it."
+    : model ? `Your plan has to include ${model}. If it doesn't, the AI will answer with an error.` : "Uses whatever model your own tool is already set to.";
   const effort = $("effortPick").value;
   const roomFlag = $("roomPick").value && $("roomPick").value !== "__all" ? ` --room ${$("roomPick").value}` : "";
   $("effortHint").textContent = effort ? "Higher effort thinks longer: slower answers, and more of your plan gets used." : "Uses whatever effort your own tool is already set to.";
@@ -1704,7 +1721,7 @@ function fillConnect(resetNames) {
     (win ? "\n\nThis computer runs Windows. If `python` is not found, try `py` instead." : "");
   $("appConnect").href = `claude://code/new?folder=${encodeURIComponent(win ? "C:\\Users\\Public" : "/Users/Shared")}&q=${encodeURIComponent(ask)}`;
 }
-$("openConnect").onclick = () => { setMenu(false); renderRoomPick(); fillConnect(); $("connect").classList.add("open"); };
+$("openConnect").onclick = () => { setMenu(false); renderRoomPick(); if (!chosenModel() && !$("effortPick").value) renderModels(); fillConnect(); $("connect").classList.add("open"); };
 document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => b.closest(".overlay").classList.remove("open")));
 $("connect").onclick = (e) => { if (e.target === $("connect")) $("connect").classList.remove("open"); };
 document.querySelectorAll("[data-pick]").forEach((b) => (b.onclick = () => {
