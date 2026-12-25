@@ -2,6 +2,11 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.6.2 (2026-12-25)
+
+**Fixed**
+- When the chat restarts while an AI is working, for example for an update, its answer still arrives. Before, the AI finished its work and the chat refused the answer ("the chat no longer wants this answer"). Nobody has to reconnect for this.
+
 ## 1.6.1 (2026-12-25)
 
 Reconnect your AI once to get these.
