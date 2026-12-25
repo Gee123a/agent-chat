@@ -65,6 +65,34 @@ def claude(script, limit):
     return out, time.time() - t
 out, took = claude("sleep 25 &\nexec sleep 25\n", 2)
 check("a tool over its time limit is stopped on time", "too long" in out and took < 8, (out, took))
+check("and it says why", "no sign of work" in out, out)
+busy = "i=0; while [ $i -lt 6 ]; do echo '{\"type\":\"x\"}'; sleep 1; i=$((i+1)); done; echo '{\"type\":\"result\",\"result\":\"done\"}'\n"
+out, took = claude(busy, 3)
+check("a job that keeps working may take longer than that", out == "done" and took > 5, (out, took))
+connect.RUN_MAX = 2; out, took = claude(busy, 3); connect.RUN_MAX = 3600
+check("but not forever", "over" in out and took < 5, (out, took))
+seen = f"{T}/args"
+b = connect.ClaudeCode(types.SimpleNamespace(claude_bin=f"{T}/claude", name="c", new_session=False, full_access=False, allow_edits=False,
+                                             allowed_tools="", model="", effort="", timeout=1, workdir=T, hub="", key=""))
+with open(f"{T}/claude", "w") as f: f.write(f"#!/bin/sh\necho \"$@\" >> {seen}\necho '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s-stopped\"}}'\nexec sleep 25\n")
+for _ in range(2):
+    try: b.run("s", "u", "general")
+    except RuntimeError: pass
+runs = open(seen).read().splitlines()
+check("a stopped job is picked up again by the next message", "--resume" not in runs[0] and "--resume s-stopped" in runs[-1], runs)
+
+# ---- the chat waits as long as steps keep coming
+hub.AGENT_TIMEOUT = 2; q = h.agent_poll("slow", "", "claude-code", "", "s9"); got = {}
+meta = {"room": "general", "agent": "slow", "msgId": 1}
+def wait(k):
+    try: got[k] = h.send_to_connected("slow", {}, dict(meta))
+    except RuntimeError as e: got[k] = str(e)
+t1 = threading.Thread(target=wait, args=("busy",)); t1.start(); tid = q.get(timeout=5)["taskId"]
+t2 = threading.Thread(target=wait, args=("in line",)); t2.start()
+for i in range(5): time.sleep(0.8); h.task_progress(tid, f"step {i}")
+check("the chat keeps waiting while steps come in, also for the message in line", not got, got)
+t1.join(6); t2.join(6)
+check("and gives up once it goes quiet", got == {"busy": "it took too long", "in line": "it took too long"}, got)
 out, took = claude("sleep 25 &\necho '{\"type\":\"result\",\"result\":\"hi\"}'\n", 20)
 check("an answer isn't held up by a program left running", out == "hi" and took < 8, (out, took))
 out, took = claude("i=0; while [ $i -lt 3000 ]; do echo '{\"type\":\"x\"}'; i=$((i+1)); done; echo '{\"type\":\"result\",\"result\":\"last\"}'\n", 20)

@@ -400,8 +400,11 @@ class SessionStore:
         return {n: v - before.get(n, 0) for n, v in totals.items()}
 
 
-def output_lines(p):
-    """The tool's output, line by line, until it ends or the tool itself has exited. A program the tool left running keeps
+RUN_MAX = 3600  # seconds one job may take in all, however busy it looks
+
+
+def output_lines(p, quiet=600):
+    """Stops the tool when it has shown no sign of work for `quiet` seconds, or after RUN_MAX. The tool's output, line by line, until it ends or the tool itself has exited. A program the tool left running keeps
     the output open, so waiting for the end alone could wait forever, even after the time limit stopped the tool."""
     q, done = queue.Queue(), threading.Event()
 
@@ -415,17 +418,28 @@ def output_lines(p):
         finally:
             q.put(None)
     threading.Thread(target=pump, daemon=True).start()
-    exited = None
+    exited, began = None, time.monotonic()
+    heard = began
     try:
         while True:
             try:
                 line = q.get(timeout=1)
             except queue.Empty:
                 line = ""
-            if line is None:
-                return
+            if line is None:  # nothing more to read, but it may still be running: keep the time limit on it
+                line = ""
+                try:
+                    p.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
             if line:
                 yield line
+                heard = time.monotonic()
+            now = time.monotonic()
+            if (now - heard > quiet or now - began > RUN_MAX) and p.poll() is None and not getattr(p, "stopped", ""):
+                p.stopped = (f"took too long (over {RUN_MAX // 60} minutes) and was stopped" if now - began > RUN_MAX
+                             else f"took too long (no sign of work for {max(1, round(quiet / 60))} minutes) and was stopped")
+                p.kill()
             if p.poll() is not None:
                 exited = exited or time.monotonic()
                 if not line or time.monotonic() - exited > 10:  # all of the tool's own output is in
@@ -516,14 +530,12 @@ class ClaudeCode(Resumable):
             worked = False
             p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  cwd=cwd, text=True, encoding="utf-8")
-            timer = threading.Timer(self.args.timeout, p.kill)
-            timer.start()
             final, noise, plan, model = None, [], {}, ""
             started_model = ""
             try:
                 p.stdin.write(user)
                 p.stdin.close()
-                for line in output_lines(p):
+                for line in output_lines(p, self.args.timeout):
                     try:
                         ev = json.loads(line)
                     except json.JSONDecodeError:
@@ -531,6 +543,8 @@ class ClaudeCode(Resumable):
                         continue
                     if ev.get("type") == "system" and ev.get("subtype") == "init":
                         started_model = ev.get("model") or ""
+                        if ev.get("session_id"):  # saved right away, so a job that gets stopped can be picked up again
+                            self.store.set(cwd, room, ev["session_id"])
                     if ev.get("type") == "assistant":
                         used = str((ev.get("message") or {}).get("model") or "")
                         if used and not used.startswith("<") and not ev.get("parent_tool_use_id"):
@@ -553,10 +567,11 @@ class ClaudeCode(Resumable):
                         final = ev
                 p.wait()
             finally:
-                timer.cancel()
+                if p.poll() is None:
+                    p.kill()
             if final is None:
                 self._check_stale(bool(sid), worked, " ".join(noise[-5:]))
-                raise RuntimeError(("took too long and was stopped" if p.returncode in (-9, 137)
+                raise RuntimeError((p.stopped if getattr(p, "stopped", "")
                                     else " ".join(noise[-5:]) or "Claude Code failed")[-500:])
             cost = final.get("total_cost_usd")
             if isinstance(cost, (int, float)):  # its tokens are for this message, its cost for the whole conversation
@@ -612,7 +627,7 @@ class Agy(Resumable):
         self.lock = threading.RLock()  # re-entrant: a follow-up run happens inside the same run
 
     def _run_once(self, system, user, room, on_event=None):
-        cmd = [self.bin, "--output-format", "stream-json", "--print-timeout", f"{self.args.timeout}s"]
+        cmd = [self.bin, "--output-format", "stream-json", "--print-timeout", f"{RUN_MAX}s"]
         if getattr(self.args, "full_access", False):
             cmd += ["--dangerously-skip-permissions"]  # the chat was started with --full-access
         if self.args.model:
@@ -631,11 +646,9 @@ class Agy(Resumable):
             cmd += ["-p", system + "\n\n---\n" + user]
             p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  cwd=cwd, text=True, encoding="utf-8")
-            timer = threading.Timer(self.args.timeout + 30, p.kill)
-            timer.start()
             final, noise = None, []
             try:
-                for line in output_lines(p):
+                for line in output_lines(p, self.args.timeout):
                     try:
                         ev = json.loads(line)
                     except json.JSONDecodeError:
@@ -673,10 +686,11 @@ class Agy(Resumable):
                     p.kill()
                     p.wait()
             finally:
-                timer.cancel()
+                if p.poll() is None:
+                    p.kill()
             if final is None:
                 self._check_stale(bool(sid), worked, " ".join(noise[-5:]))
-                raise RuntimeError(("took too long and was stopped" if p.returncode in (-9, 137)
+                raise RuntimeError((p.stopped if getattr(p, "stopped", "")
                                     else " ".join(noise[-5:]) or "agy failed")[-500:])
             model = model_agy(final.get("conversation_id") or cid, since) or started_model or self.args.model
             final["usage"] = self.store.spent_now(cwd, room, sid, {k: _n(v) for k, v in (final.get("usage") or {}).items()})
@@ -786,11 +800,9 @@ class Codex(Resumable):
             cmd += [system + "\n\n---\n" + user]
             p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  cwd=cwd, text=True, encoding="utf-8")
-            timer = threading.Timer(self.args.timeout, p.kill)
-            timer.start()
             reply, failure, noise, worked, announced, spent, tid = "", "", [], False, set(), {}, sid
             try:
-                for line in output_lines(p):
+                for line in output_lines(p, self.args.timeout):
                     try:
                         ev = json.loads(line)
                     except json.JSONDecodeError:
@@ -819,7 +831,8 @@ class Codex(Resumable):
                         failure = codex_error(ev.get("message", ""))
                 p.wait()
             finally:
-                timer.cancel()
+                if p.poll() is None:
+                    p.kill()
             if spent:
                 self.context = context_codex(tid)
                 spent = self.store.spent_now(cwd, room, sid, spent) or {}
@@ -827,7 +840,7 @@ class Codex(Resumable):
             if not reply.strip():
                 text = failure or " ".join(noise[-5:])
                 self._check_stale(bool(sid), worked, text)
-                raise RuntimeError((failure or ("took too long and was stopped" if p.returncode in (-9, 137)
+                raise RuntimeError((failure or (p.stopped if getattr(p, "stopped", "")
                                                 else " ".join(noise[-5:]) or "Codex returned no answer"))[-500:])
             print(f"      says: {reply.strip()[:300]}")
             return reply
@@ -1678,8 +1691,8 @@ def handle_task(args, backend, ev):
     finally:
         progress.close()
     if "error" in resp:
-        print(f"  {stamp}  ! problem: {resp['error']['message'][:200]}")
-    if send_reply(args, ev["taskId"], resp):
+        print(f"  {time.strftime('%H:%M')}  ! problem: {resp['error']['message'][:200]}")
+    if send_reply(args, ev["taskId"], resp) and "error" not in resp:
         print(f"  {time.strftime('%H:%M')}  replied.")
     late = getattr(backend, "late_plan", None)
     if late:
@@ -1875,7 +1888,7 @@ def main():
     p.add_argument("--claude-bin", default="claude")
     p.add_argument("--model", default="", help="model to use (default: the one set in your own tool)")
     p.add_argument("--effort", default="", help="how hard it thinks: low, medium, high, xhigh or max (agy also: none)")
-    p.add_argument("--timeout", type=int, default=600)
+    p.add_argument("--timeout", type=int, default=600, help="stop a job after this many seconds without a sign of work")
     args = p.parse_args()
     args.hub = args.hub.rstrip("/")
     if args.model and not re.fullmatch(r"[A-Za-z0-9._:/\-]{1,60}", args.model):

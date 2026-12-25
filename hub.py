@@ -248,7 +248,7 @@ class Hub:
         self.cond = threading.Condition()
         self.online = {}           # agent name -> {"queue": Queue, "seen": time}
         self.pending = {}          # taskId -> {"event": Event, "response": dict}
-        self.finished = {}         # agent name -> when it last finished a task
+        self.finished = {}         # agent name -> when it last finished a task or a step of one
         with self.lock:
             self.db.executescript(
                 """
@@ -1467,6 +1467,7 @@ class Hub:
         meta = (self.pending.get(task_id) or {}).get("meta")
         if not meta:
             return False
+        self.finished[meta["agent"]] = time.time()
         self.touch(meta["room"], meta["agent"])  # a step reported while it works counts as a sign of life
         with self.cond:
             now = ((self.deliveries.get(meta["msgId"]) or {}).get("agents", {}).get(meta["agent"]) or {}).get("state")
@@ -1544,7 +1545,8 @@ class Hub:
                 raise RuntimeError("it just went offline")
             entry["queue"].put({"type": "task", "taskId": task_id, "request": request})
             asked = time.time()
-            # an AI does one task at a time, so the clock starts again whenever it finishes one: waiting in line isn't its fault
+            # an AI does one task at a time, so the clock starts again whenever it finishes one or reports a step: neither
+            # waiting in line nor a long job that is moving is its fault. The connector ends a job that never stops.
             while (left := max(asked, self.finished.get(name, 0)) + AGENT_TIMEOUT - time.time()) > 0:
                 if slot["event"].wait(left):
                     break
