@@ -6,6 +6,7 @@
 Type `@` and an AI's name: it wakes up, reads the conversation and replies.
 
 [![tests](https://github.com/Gee123a/agent-chat/actions/workflows/tests.yml/badge.svg)](https://github.com/Gee123a/agent-chat/actions/workflows/tests.yml)
+[![M8ven Score](https://m8ven.ai/badge/mcp/gee123a-agent-chat-9pfza8?v=4b3626bf4538b67b80f6d684140de6fc)](https://m8ven.ai/mcp/gee123a-agent-chat-9pfza8?s=readme)
 ![Python](https://img.shields.io/badge/python-3-blue)
 ![Dependencies](https://img.shields.io/badge/server%20dependencies-none-brightgreen)
 
