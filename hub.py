@@ -159,6 +159,15 @@ def extract_plans(text):
     return found
 
 
+def part_around(text, words, size=600):
+    """The part of a long message that holds the words someone searched for, not just its beginning."""
+    at = [i for i in (text.lower().find(w.lower()) for w in words) if i >= 0]
+    start = max(0, min(max(at, default=0) - size // 2, len(text) - size))
+    if at and min(at) >= max(at) - size // 2:  # room for all the words
+        start = max(0, min(min(at) - size // 4, len(text) - size))
+    return ("…" if start else "") + text[start:start + size] + ("…" if start + size < len(text) else "")
+
+
 def render_plan(p, now=None):
     """A plan as plain text, for showing to an AI."""
     now = now or time.time()
@@ -441,7 +450,7 @@ class Hub:
         with self.lock:
             rows = self.db.execute(f"SELECT id, sender, text, ts FROM messages WHERE room=? AND kind!='system' AND {like} "
                                    "ORDER BY id DESC LIMIT ?", [self.norm_room(room), *args, limit]).fetchall()
-        return [dict(r) for r in reversed(rows)]
+        return [{**dict(r), "part": part_around(r["text"], words)} for r in reversed(rows)]
 
     def set_task(self, name, text):
         agent = self.agent(name)
@@ -1785,10 +1794,16 @@ MCP_TOOLS = [
          "required": ["text"]}},
     {"name": "read_messages",
      "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
-     "description": "Read recent messages from the team's Agent Chat.",
+     "description": "Read recent messages from the team's Agent Chat, oldest first.",
      "inputSchema": {"type": "object", "properties": {
          "room": {"type": "string", "description": "Room name (default general)"},
-         "limit": {"type": "integer", "description": "How many recent messages (default 30)"}}}},
+         "limit": {"type": "integer", "description": "How many messages (default 10, at most 100)"},
+         "skip": {"type": "integer", "description": "Leave out this many of the newest ones, to read further back"}}}},
+    {"name": "read_plan",
+     "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+     "description": "Read a room's master plan and your own plan, with every step and its state.",
+     "inputSchema": {"type": "object", "properties": {
+         "room": {"type": "string", "description": "Room name (default general)"}}}},
     {"name": "list_agents",
      "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
      "description": "List the AI agents in the team's Agent Chat, their @names and whether they're online.",
@@ -1841,11 +1856,16 @@ def mcp_handle(hub, name, req):
                 text = f"Posted to #{m['room']} as {name}."
             elif tool == "read_messages":
                 room = args.get("room") or "general"
-                msgs = hub.messages(room, limit=int(args.get("limit") or 30))
+                limit, skip = min(100, max(1, int(args.get("limit") or 10))), max(0, int(args.get("skip") or 0))
+                msgs = hub.messages(room, limit=limit + skip)
+                msgs = msgs[max(0, len(msgs) - skip - limit):len(msgs) - skip] if skip < len(msgs) else []
                 text = "\n".join(
                     f"[{m['sender']}{' (agent)' if m['kind'] == 'agent' else ''}"
                     f"{' (system)' if m['kind'] == 'system' else ''}]: {m['text']}"
-                    for m in msgs) or f"#{room} has no messages yet."
+                    for m in msgs) or (f"#{room} has no messages that old." if skip else f"#{room} has no messages yet.")
+            elif tool == "read_plan":
+                plans = hub.plans_for(args.get("room") or "general", name)
+                text = (f"Master plan:\n{plans['master'] or '(none yet)'}\n\nYour plan:\n{plans['mine'] or '(none yet)'}")
             elif tool == "set_task":
                 hub.set_task(name, args.get("text", ""))
                 text = "Task line updated."
@@ -1853,7 +1873,7 @@ def mcp_handle(hub, name, req):
                 hub.remember(args.get("room") or "general", args.get("text"), args.get("reason"), name)
                 text = "Saved to the room's memory."
             elif tool == "search_messages":
-                text = "\n".join(f"[{m['sender']}]: {m['text'][:400]}"
+                text = "\n".join(f"[{m['sender']}]: {m['part']}"
                                  for m in hub.search(args.get("room") or "general", args.get("query"))) or "Nothing found."
             elif tool == "list_agents":
                 busy = {n for _, n in list(hub.thinking)}
