@@ -335,7 +335,7 @@
       <div class="small" id="ownerMsg" role="status" style="color:var(--accent)"></div>
     </details>
     <div class="small">You're chatting as <b id="meLabel"></b> · <a href="#" id="rename" style="color:inherit">change</a></div>
-    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.5.3 · What's new</a></div>
+    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.5.4 · What's new</a></div>
     <details style="margin-top:10px">
       <summary>Advanced: add an A2A agent by URL</summary>
       <div class="row"><input id="agentUrl" class="field" placeholder="http://100.x.x.x:9001"><button class="btn ghost" id="addAgent">Add</button></div>
@@ -928,7 +928,8 @@ async function startPolling() {
         await loadPlans();
         await loadMemory();
         await loadFiles();
-        teamRepo = (await (await api(`/api/repo?room=${encodeURIComponent(room)}`, undefined, 20000)).json()).url || ""; showRepo(); drawAgents();
+        teamRepo = (await (await api(`/api/repo?room=${encodeURIComponent(room)}`, undefined, 20000)).json()).url || "";
+        roomRepos = (await (await api("/api/info", undefined, 20000)).json()).teamRepos || []; showRepo(); drawAgents();
       }
       after = j.seq; showPaused(j.paused);
       for (const ev of j.events) {
@@ -1092,12 +1093,9 @@ function drawAgents() {
       d.append(ac);
     }
     d.append(dot);  // on the name row, so nothing sits between the repo line and the model line
-    if (a.card.repo || teamRepo) {
+    const t = repoHere(a.card.repo || "");
+    if (t) {
       const r = document.createElement("span"); r.className = "repo";
-      let t = a.card.repo || "no repo yet";
-      if (teamRepo && a.card.repo && a.card.repo.toLowerCase().split(" ; ").some((tok) => tok.startsWith(shortRepo(teamRepo).toLowerCase() + " · "))) t = "✓ " + t;
-      else if (teamRepo && a.card.repo && a.card.repo.includes("couldn't clone")) t = "⚠ " + t;
-      else if (teamRepo) t = `gets ${shortRepo(teamRepo)} when first asked`;
       r.textContent = t; d.title += "\nrepo: " + t; d.append(r);
     }
     const choices = (a.card.models || []).length ? a.card.models.map((m) => [m, m]) : MODELS[a.card.backend === "claude-code" ? "claude" : a.card.backend];  // what its own tool lists, else the connect dialog's list
@@ -1505,6 +1503,15 @@ setInterval(() => { if (plans.length) renderPlans(); }, 30000);  // keep the "x 
 
 // ---- project repo: one place to say which GitHub repo the whole team works on
 let teamRepo = "";
+let roomRepos = [];  // every repo that some room uses
+// An AI reports all the repos it has opened, whatever the room ("a/b · main ; c/d · dev"). Show only what counts in this room.
+function repoHere(label) {
+  const parts = label.split(" ; "), isRepo = (p, url) => p.toLowerCase().startsWith(shortRepo(url).toLowerCase() + " · ");
+  if (!teamRepo) return parts.filter((p) => p.includes(" · ") && !roomRepos.some((u) => isRepo(p, u))).join(" ; ");  // the folder it was started in
+  const mine = parts.find((p) => isRepo(p, teamRepo)); if (mine) return "✓ " + mine;
+  const failed = parts.find((p) => p.toLowerCase().includes(`couldn't clone ${shortRepo(teamRepo).toLowerCase()}`)); if (failed) return "⚠ " + failed;
+  return `gets ${shortRepo(teamRepo)} when first asked`;
+}
 const shortRepo = (u) => ((u || "").match(/[:\/]([^\/:]+\/[^\/]+?)(?:\.git)?\/?$/) || [0, u || ""])[1];
 function showRepo() {
   const inp = $("repoUrl");
