@@ -42,6 +42,15 @@ s.serve_forever()`], { stdio: ["ignore", "ignore", "inherit"] });
   const box = await menu.boundingBox(), anchor = await item("agy-ai").locator(".mbtn").boundingBox();
   check("the menu sits right under the line", Math.abs(box.x - anchor.x) < 14 && box.y >= anchor.y + anchor.height - 2, JSON.stringify([box, anchor]));
   await p.keyboard.press("Escape");
+  // the connect window
+  const opts = () => p.locator("#modelPick option").evaluateAll((os) => os.map((o) => o.textContent + "=" + o.value));
+  await p.click("#openConnect"); await p.locator("#advSummary").click(); const cl = (await opts()).join("|");
+  check("connect: Claude starts with the newest ones, then fixed versions", /^My own default=\|Newest Opus \(most capable\)=opus\|Newest Sonnet \(balanced\)=sonnet\|/.test(cl) && cl.includes("Opus 5.6=claude-opus-5-6") && cl.includes("Sonnet 5.6=claude-sonnet-5-6"), cl);
+  await p.selectOption("#modelPick", "opus");
+  check("connect: picking one puts it in the command", (await p.locator("#codeCmd").textContent()).includes(" --model opus") && (await p.locator("#modelHint").innerText()).includes("claude update"));
+  await p.locator('[data-ai="agy"]').click(); const ag = (await opts()).join("|");
+  check("connect: Antigravity shows what a connected AI's tool lists", ag === "My own default=|Gemini X (High)=gemini-x-high|Opus 5.5 (High)=claude-opus-5-5-high|Other…=__custom", ag);
+  check("connect: without such an AI there is a list with Helium", await p.evaluate(() => { const keep = agents; agents = []; const l = modelsFor("agy"); agents = keep; return l.some((m) => m[0] === "gemini-helium-high") && l.some((m) => m[0] === "gemini-4-neon-high"); }));
   check("no page errors", !errs.length, errs);
   console.log(`\n${ok} passed, ${bad} failed`); await b.close(); srv.kill(); process.exit(bad ? 1 : 0);
 })();

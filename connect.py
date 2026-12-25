@@ -1686,15 +1686,16 @@ def model_list(args):
     """The model names this AI's own tool offers, so the chat's picker shows the right ones. Only agy can list them."""
     if args.backend != "agy":
         return ""
-    if "agy" not in MODEL_LIST:
+    if time.time() - MODEL_LIST.get("at", 0) > 12 * 3600:  # twice a day, so new models show up without reconnecting
+        MODEL_LIST["at"] = time.time()
         try:
             p = subprocess.run([shutil.which(args.agy_bin) or args.agy_bin, "models"], capture_output=True, text=True,
                                timeout=30, stdin=subprocess.DEVNULL)
             names = [ln.split("\t")[0].strip() for ln in p.stdout.splitlines() if "\t" in ln]
-            MODEL_LIST["agy"] = ",".join(n for n in names if re.fullmatch(r"[A-Za-z0-9._:/\-]{1,60}", n))[:1500]
+            MODEL_LIST["agy"] = ",".join(n for n in names if re.fullmatch(r"[A-Za-z0-9._:/\-]{1,60}", n))[:1500] or MODEL_LIST.get("agy", "")
         except Exception:
-            MODEL_LIST["agy"] = ""
-    return MODEL_LIST["agy"]
+            pass  # keep the list from before
+    return MODEL_LIST.get("agy", "")
 
 
 def make_query(args):

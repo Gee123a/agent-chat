@@ -2,6 +2,12 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.5.5 (2026-12-25)
+
+**Added**
+- The model lists show the newest models, also when you connect an AI. For Claude, "Newest Opus" and the like always mean the latest version your Claude Code knows. For Antigravity, the list comes from the Antigravity AIs in the chat, so Helium is there, and new models appear within half a day. Reconnect your Antigravity AI to get that last part.
+- The chat's tools now say whether they only read or also write, so an AI app can decide when to ask you first. For example, `read_messages` only reads and `post_message` posts.
+
 ## 1.5.4 (2026-12-25)
 
 **Fixed**
