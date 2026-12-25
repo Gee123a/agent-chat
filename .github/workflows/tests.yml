@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg zsh
-      - run: for t in api model files_hub files_out zip overnight autowake followup chain pause rooms version lazy_repo etiquette limits sturdy model_pick night_start; do python3 -B tests/t_$t.py || exit 1; done
+      - run: for t in api model files_hub files_out zip overnight autowake followup chain pause rooms version lazy_repo etiquette limits sturdy model_pick night_start tools; do python3 -B tests/t_$t.py || exit 1; done
   mac:  # connector and Claude app bridge
     runs-on: macos-latest
     steps:

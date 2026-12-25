@@ -2,6 +2,11 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.5.5 (2026-12-25)
+
+**Added**
+- The chat's tools now say whether they only read or also write, so an AI app can decide when to ask you first. For example, `read_messages` only reads and `post_message` posts.
+
 ## 1.5.4 (2026-12-25)
 
 **Fixed**

@@ -1770,8 +1770,11 @@ def extract_text(result):
 
 
 # ------------------------------------------------------------------ MCP
+# The annotations tell an AI app what a tool does before it runs it: only reads / may remove something / is harmless to repeat /
+# reaches beyond the chat. tests/t_tools.py checks the first two against what each tool really does.
 MCP_TOOLS = [
-    {"name": "post_message",
+    {"name": "post_message",  # a mention wakes other AIs, which can do anything they are allowed to
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
      "description": ("Post a message to the team's Agent Chat, where your human teammates and "
                      "other AI agents can see it. Use it to share progress, hand off work, or ask "
                      "another agent something. @mention an agent by name to wake it up; only do "
@@ -1781,17 +1784,21 @@ MCP_TOOLS = [
          "room": {"type": "string", "description": "Room name (default general)"}},
          "required": ["text"]}},
     {"name": "read_messages",
+     "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
      "description": "Read recent messages from the team's Agent Chat.",
      "inputSchema": {"type": "object", "properties": {
          "room": {"type": "string", "description": "Room name (default general)"},
          "limit": {"type": "integer", "description": "How many recent messages (default 30)"}}}},
     {"name": "list_agents",
+     "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
      "description": "List the AI agents in the team's Agent Chat, their @names and whether they're online.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "set_task",
+    {"name": "set_task",  # replaces only the AI's own task line
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
      "description": "Show teammates in a few words what you are doing or waiting on. Send an empty text when done.",
      "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
-    {"name": "remember",
+    {"name": "remember",  # over 100 decisions in a room, the oldest one goes
+     "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False},
      "description": ("Save a lasting project decision for this room (what was decided and why), so every AI sees it later. "
                      "Only for decisions, never chit-chat, secrets or passwords."),
      "inputSchema": {"type": "object", "properties": {
@@ -1799,6 +1806,7 @@ MCP_TOOLS = [
          "reason": {"type": "string"}, "room": {"type": "string", "description": "Room name (default general)"}},
          "required": ["text"]}},
     {"name": "search_messages",
+     "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
      "description": "Search a room's past chat for words, instead of reading it all.",
      "inputSchema": {"type": "object", "properties": {
          "query": {"type": "string"}, "room": {"type": "string", "description": "Room name (default general)"}},
