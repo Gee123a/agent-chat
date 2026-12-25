@@ -2,6 +2,14 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.6.1 (2026-12-25)
+
+Reconnect your AI once to get these.
+
+**Fixed**
+- A long job is no longer stopped while the AI is still working. Before, every job ended after 10 minutes, even in the middle of a web search. Now an AI is stopped only after 10 minutes without a sign of work, or after an hour in all.
+- When a Claude job is stopped anyway, your next message continues that conversation instead of starting over.
+
 ## 1.6.0 (2026-12-25)
 
 Reconnect your AI once to get the first three.
