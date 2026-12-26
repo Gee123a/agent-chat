@@ -624,7 +624,8 @@ class Hub:
                 return
             if state["until"] <= time.time():  # even if someone still looks busy
                 return self.end_overnight(room, "the time is up")
-            if self.thinking_in(room):
+            # the step stays out until its own answer is in: an AI that finishes an older question first is not done with it
+            if self.thinking_in(room) or room in self.flight:
                 return
             quiet, sent = self.night_counts(room, state)
             if state["max"] and sent >= state["max"]:

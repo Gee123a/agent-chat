@@ -167,4 +167,20 @@ h.set_overnight("r19", 0, 0, "Maya"); gate.set(); settle()
 check("a late answer after Stop wakes nobody and changes no plan", [n for n, t in asked] == ["ana"] and states() != ["done"]
       and "sneaked" not in str(h.plans_in("r19")), ([n for n, t in asked], h.plans_in("r19")[0]["items"]))
 
+line = []
+def one_at_a_time(n, t):
+    """Like a real connector: the oldest question first, the next one only when that is answered."""
+    line.append(me := object())
+    while line[0] is not me: time.sleep(.005)
+    time.sleep(.1); line.pop(0)
+    return good(n, t)
+h.thinking.clear(); ROOM = "r20"; asked.clear(); brain.clear(); brain["ana"] = one_at_a_time; only("ana", "bo")
+h.save_plan("r20", "master", "master", hub.parse_plan("- [ ] write it (ana)"), "Maya")
+for i in range(3):  # questions from a teammate that are still waiting when the night starts
+    msg = h.add_message("r20", "bo", "agent", f"@ana question {i}")
+    threading.Thread(target=h.deliver, args=(h.agent("ana"), msg), daemon=True).start(); time.sleep(.02)
+h.set_overnight("r20", 8, 0, "Maya"); settle()
+check("a step is handed out once, even if its AI still has older questions to answer", who("Do step") == ["ana"] and states() == ["done"],
+      (len(who("Do step")), states(), said()[-200:]))
+
 print(f"\n{ok} passed, {fail} failed", flush=True); os._exit(1 if fail else 0)

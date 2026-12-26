@@ -2,6 +2,11 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.6.3 (2026-12-26)
+
+**Fixed**
+- Overnight mode no longer gives an AI the same step again and again. Before, this happened when the AI still had older questions to answer: the chat handed the step out several times and then turned down every "DONE" as too late. Nobody has to reconnect for this.
+
 ## 1.6.2 (2026-12-25)
 
 **Fixed**
