@@ -63,6 +63,8 @@
   .msg.mine .bubble code, .msg.mine .bubble pre { background: #34322e; }
   .system { align-self: center; color: var(--sys); font-size: 12.5px; margin: 10px 0; text-align: center; max-width: 560px; }
   #typing { min-height: 22px; padding: 0 22px 4px; font-size: 12.5px; color: var(--muted); font-style: italic; }
+  #typing button { font: inherit; font-style: normal; color: var(--accent); background: none; border: 0; padding: 4px 10px 4px 6px; text-decoration: underline; cursor: pointer; }
+  #typing button:disabled { color: var(--muted); cursor: not-allowed; text-decoration: none; }
   form#composer { padding: 10px 22px 18px; display: flex; gap: 8px; align-items: flex-end; position: relative; }
   #mention { position: absolute; left: 22px; bottom: calc(100% - 6px); width: min(380px, calc(100% - 44px)); background: #fff;
              border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.14); overflow: hidden; z-index: 5; }
@@ -101,7 +103,8 @@
   .plan .bar { height: 6px; border-radius: 3px; background: #eee9df; overflow: hidden; margin: 8px 0; }
   .plan .bar > i { display: block; height: 100%; background: var(--ok); }
   .plan ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
-  .plan li { display: flex; gap: 8px; font-size: 14px; }
+  .plan li { display: flex; gap: 8px; font-size: 14px; overflow-wrap: anywhere; }
+  .plan li .note { display: block; font-size: 12px; color: var(--muted); }
   .plan li .ic { width: 16px; flex: none; text-align: center; }
   .plan li.done { color: var(--muted); }
   .plan li.done .tx { text-decoration: line-through; }
@@ -299,7 +302,7 @@
     <div id="rooms" class="list"></div>
     <div class="row"><input id="newRoom" class="field" placeholder="new room name"><button class="btn ghost" id="addRoom">Add</button></div>
     <details id="removeBox" style="margin-top:6px" hidden><summary class="small" id="removeTitle">Remove this room</summary>
-      <div class="small" style="margin:6px 0">Deletes its messages and plans for everyone. Only the owner can.</div>
+      <div class="small" style="margin:6px 0">Deletes its messages and plan for everyone. Only the owner can.</div>
       <input id="ownerPass" class="field" type="password" placeholder="owner password" autocomplete="off" aria-label="Owner password">
       <button class="btn ghost" id="removeRoom" style="margin-top:6px;min-height:44px">Delete room</button>
       <div class="small" id="removeMsg" role="status" style="color:var(--accent)"></div>
@@ -335,7 +338,7 @@
       <div class="small" id="ownerMsg" role="status" style="color:var(--accent)"></div>
     </details>
     <div class="small">You're chatting as <b id="meLabel"></b> · <a href="#" id="rename" style="color:inherit">change</a></div>
-    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.6.3 · What's new</a></div>
+    <div class="small"><a href="https://github.com/Gee123a/agent-chat/blob/main/CHANGELOG.md" target="_blank" rel="noopener" id="version" style="color:inherit">Version 1.7.0 · What's new</a></div>
     <details style="margin-top:10px">
       <summary>Advanced: add an A2A agent by URL</summary>
       <div class="row"><input id="agentUrl" class="field" placeholder="http://100.x.x.x:9001"><button class="btn ghost" id="addAgent">Add</button></div>
@@ -346,10 +349,10 @@
 <div id="sideGrip" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" aria-valuemin="220" aria-valuemax="560" tabindex="0" title="Drag to resize · double-click to reset"></div>
 
 <main>
-  <header><button class="btn ghost" id="openMenu" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">☰</button><span class="room" id="roomTitle"># general</span><span class="small">AI agents answer when you type <b>@</b> and their name. Type <b>@all</b> to ask every agent.</span><button class="btn ghost" id="pauseAis" style="margin-left:auto" title="Stop the AIs from talking to each other. They still answer people.">Pause AIs</button><button class="btn ghost" id="openPlans">Plans</button><button class="btn ghost" id="openUsage">Usage</button></header>
+  <header><button class="btn ghost" id="openMenu" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">☰</button><span class="room" id="roomTitle"># general</span><span class="small">AI agents answer when you type <b>@</b> and their name. Type <b>@all</b> to ask every agent.</span><button class="btn ghost" id="pauseAis" style="margin-left:auto" title="Stop the AIs from talking to each other. They still answer people.">Pause AIs</button><button class="btn ghost warn" id="stopNight" style="margin-left:auto" hidden>Stop overnight</button><button class="btn ghost" id="openPlans">Plan</button><button class="btn ghost" id="openUsage">Usage</button></header>
   <div id="conn">Connection lost. Reconnecting… messages you send will go out as soon as it's back.</div>
   <div id="feed"></div>
-  <div id="typing"></div>
+  <div id="typing" role="status"></div>
   <form id="composer">
     <div id="replyBar" hidden><span class="what">Replying to <b id="replyWho"></b> <span id="replyText"></span></span><button type="button" id="replyX" aria-label="Cancel reply">&#x2715;</button></div>
     <div id="attachBar" hidden></div>
@@ -376,8 +379,8 @@
 <div class="overlay" id="plansOverlay">
   <div class="dialog">
     <button class="close" data-close>&times;</button>
-    <h3>Plans</h3>
-    <p class="lead">The master plan and each AI's own plan for this room. If an AI stops updating a step it is working on, it gets checked on.</p>
+    <h3>Plan</h3>
+    <p class="lead">This room has one plan. You can edit it any time, AIs report on its steps, and overnight mode works through it.</p>
     <div id="plansBody"></div>
     <div class="plan" id="nightBox">
       <h4>🌙 Overnight mode</h4>
@@ -395,11 +398,11 @@
       <div class="small" id="nightErr" style="color:var(--accent)"></div>
       <button class="btn" id="nightBtn" style="margin-top:8px;min-height:44px">Start overnight mode</button>
     </div>
-    <div class="row" style="margin-top:12px"><button class="btn ghost" id="editMaster">Edit master plan</button><button class="btn ghost" id="clearMaster">Clear master plan</button></div>
+    <div class="row" style="margin-top:12px"><button class="btn ghost" id="editMaster">Edit plan</button><button class="btn ghost" id="clearMaster">Clear plan</button></div>
     <div id="masterEdit" hidden style="margin-top:10px">
       <textarea class="field" id="masterText" rows="8" placeholder="title: Ship the calculator&#10;- [ ] Write calc.py (ivan-claude-code)&#10;- [ ] Write the tests (ivan-agy)&#10;- [ ] Release"></textarea>
       <div class="small" style="margin:4px 0">One step per line: <b>- [ ]</b> to do, <b>- [~]</b> in progress, <b>- [x]</b> done, <b>- [!]</b> blocked. Put an AI's name in a step to assign it.</div>
-      <div class="row"><button class="btn" id="saveMaster">Save master plan</button><span id="masterErr" class="small" style="color:#b3261e;align-self:center"></span></div>
+      <div class="row"><button class="btn" id="saveMaster">Save plan</button><span id="masterErr" class="small" style="color:#b3261e;align-self:center"></span></div>
     </div>
   </div>
 </div>
@@ -887,7 +890,19 @@ function addMessage(m) {
   feed.scrollTop = feed.scrollHeight;
 }
 function showTyping() {
-  $("typing").textContent = typing.size ? [...typing].join(", ") + (typing.size > 1 ? " are" : " is") + " thinking…" : "";
+  $("typing").replaceChildren(...[...typing].map((name) => {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = "Stop"; b.setAttribute("aria-label", `Stop ${name}`);
+    b.onclick = async () => {
+      b.disabled = true; b.textContent = "Stopping…";
+      try {
+        const r = await api("/api/agents/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room, name, sender: me || "someone" }) }, 20000);
+        if (!r.ok) alert((await r.json()).error);
+      } catch (e) { alert("Couldn't reach the chat. Try again."); }
+      showTyping();
+    };
+    const one = document.createElement("span"); one.style.whiteSpace = "nowrap"; one.append(`${name} is working…`, b);
+    return one;
+  }));
 }
 
 async function loadRoom(r) {
@@ -1349,52 +1364,49 @@ async function busy(btn, label, fn) {
   try { return await fn(); } finally { btn.disabled = false; btn.textContent = old; btn.removeAttribute("aria-busy"); }
 }
 
-// ---- plans: the master plan and each AI's own plan, with a warning when one goes quiet
+// ---- the room's plan (a list of one or none), with a warning when an AI goes quiet on a step
 let plans = [];
 const PLAN_ICON = { todo: "○", doing: "◐", done: "●", blocked: "✕", review: "◑" };
 const nowSec = () => Date.now() / 1000;
 const minutesAgo = (sec) => { const m = Math.floor(sec / 60); return m < 1 ? "just now" : m === 1 ? "1 min ago" : `${m} min ago`; };
-function planTitle(p) { return p.scope === "master" ? (p.title || "Master plan") : (p.title ? `${p.owner}: ${p.title}` : `${p.owner}'s plan`); }
 function setPlans(list) { plans = list.map((p) => ({ ...p, _recv: nowSec() })); renderPlans(); }
 function upsertPlan(p) {
   plans = plans.filter((x) => x.scope !== p.scope);
   if (!p.deleted) plans.push({ ...p, _recv: nowSec() });
-  plans.sort((a, b) => (a.scope === "master" ? -1 : b.scope === "master" ? 1 : a.owner.localeCompare(b.owner)));
   renderPlans();
 }
 function renderPlans() {
-  const stalled = plans.filter((p) => p.stalled).length;
-  $("openPlans").textContent = (plans.length ? `Plans (${plans.length})${stalled ? ` · ⚠ ${stalled} quiet` : ""}` : "Plans") + ($("openPlans").dataset.night ? " 🌙" : "");
-  $("openPlans").classList.toggle("warn", stalled > 0);
+  const plan = plans[0], quiet = plan && plan.stalled;
+  $("openPlans").textContent = "Plan" + (plan ? ` ${plan.done}/${plan.total}` : "") + (quiet ? " · ⚠ quiet" : "") + ($("openPlans").dataset.night ? " 🌙" : "");
+  $("openPlans").classList.toggle("warn", !!quiet);
   const body = $("plansBody"); body.innerHTML = "";
   if (!plans.length) {
     const d = document.createElement("div"); d.className = "small";
-    d.textContent = "No plans yet. An AI or a person publishes one by posting a ```plan block in the chat, or use “Edit master plan” below.";
+    d.textContent = "No plan yet. Write one with “Edit plan”, or ask an AI for it below.";
     body.appendChild(d); return;
   }
   for (const p of plans) {
     const card = document.createElement("div"); card.className = "plan" + (p.stalled ? " stalled" : "");
     const h = document.createElement("h4");
-    const t = document.createElement("span"); t.textContent = planTitle(p); h.appendChild(t);
+    const t = document.createElement("span"); t.textContent = p.title || "Plan"; h.appendChild(t);
     const badge = (text, warn) => { const b = document.createElement("span"); b.className = "badge" + (warn ? " warn" : ""); b.textContent = text; h.appendChild(b); };
-    badge(p.size);
-    if (p.agent && !p.online) badge("offline", true);
     if (p.stalled === 1) badge("⚠ gone quiet", true);
     if (p.stalled === 2) badge("⚠ needs a person", true);
     card.appendChild(h);
     const since = nowSec() - p._recv;
     const when = document.createElement("div"); when.className = "when";
-    let txt = `${p.done}/${p.total} done · updated by ${p.updatedBy} ${minutesAgo(p.now - p.updated + since)}`;
-    if (p.doing && p.agent) txt += ` · last sign of life ${minutesAgo(p.now - p.lastActivity + since)} (checked after ${p.threshold} min)`;
-    when.textContent = txt; card.appendChild(when);
+    when.textContent = `${p.done}/${p.total} done · updated by ${p.updatedBy} ${minutesAgo(p.now - p.updated + since)}`;
+    card.appendChild(when);
     const bar = document.createElement("div"); bar.className = "bar";
     const fill = document.createElement("i"); fill.style.width = (p.total ? (100 * p.done) / p.total : 0) + "%"; bar.appendChild(fill); card.appendChild(bar);
     const ul = document.createElement("ul");
     for (const it of p.items) {
       const li = document.createElement("li"); li.className = it.state;
       const ic = document.createElement("span"); ic.className = "ic"; ic.textContent = PLAN_ICON[it.state];
-      const tx = document.createElement("span"); tx.className = "tx"; tx.textContent = it.text + (it.size ? ` (${it.size})` : "");
-      li.append(ic, tx); ul.appendChild(li);
+      const tx = document.createElement("span"); tx.className = "tx"; tx.textContent = `${it.n}. ${it.text}` + (it.size ? ` (${it.size})` : "");
+      const box = document.createElement("span"); box.append(tx);
+      if (it.note) { const note = document.createElement("span"); note.className = "note"; note.textContent = it.note; box.append(note); }
+      li.append(ic, box); ul.appendChild(li);
     }
     card.appendChild(ul); body.appendChild(card);
   }
@@ -1408,23 +1420,23 @@ function showNight(state) {
   night = state;
   const until = new Date(Date.now() + (state.until - state.now) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   $("nightText").textContent = state.on
-    ? `On until ${until}. The AIs work through the master plan, and a different AI checks each step${state.max ? `. At most ${state.max} messages` : ""}. Stop it to edit the plan.`
-    : `The AIs work through the master plan by themselves. Each step must be pushed, then approved by a second AI. Needs two AIs online. They have the run of their computers while you're away, and can use a lot of your AI plans.`;
+    ? `On until ${until}. The AIs work through the plan above, and a different AI checks each step${state.max ? `. At most ${state.max} messages` : ""}. Stopping it also stops the AI that is working on a step.`
+    : `The AIs work through the plan above by themselves. Each step must be pushed, then approved by a second AI. Needs two AIs online. They have the run of their computers while you're away, and can use a lot of your AI plans.`;
   $("draftForm").hidden = state.on; $("draftMsg").textContent = "";
   $("nightForm").hidden = state.on; $("nightErr").textContent = "";
   $("nightBtn").textContent = state.on ? "Stop overnight mode" : "Start overnight mode";
-  $("pauseAis").hidden = !!state.on;  // overnight mode has its own Stop
+  $("pauseAis").hidden = !!state.on; $("stopNight").hidden = !state.on;  // overnight mode has its own Stop
   $("openPlans").dataset.night = state.on ? "1" : "";
   renderPlans();
 }
-// an ordinary chat message: the AI's ```plan master reply becomes the master plan by itself
+// an ordinary chat message: the AI's ```plan master reply becomes the plan by itself
 $("draftBtn").onclick = () => busy($("draftBtn"), "Asking…", async () => {
   const say = (text) => { $("draftMsg").textContent = text; };
   const goal = $("draftGoal").value.trim(), team = agents.filter((a) => a.online && inRoom(a));
   if (!goal) return badField($("draftGoal"));
   if (!team.length) return say("No AI is online in this room. Connect one first.");
   const names = team.map((a) => a.name);
-  const text = `@${names[0]} plan this as the master plan for overnight work: ${goal}\n\nReply with a \`\`\`plan master block and don't start working yet. ` +
+  const text = `@${names[0]} write the plan for overnight work: ${goal}\n\nReply with a \`\`\`plan master block and don't start working yet. ` +
     `Small steps (at most 50), each ending with who does it in brackets, one of: ${names.map((n) => `(${n})`).join(" ")}. ` +
     "Add (after 2) when a step needs step 2 finished first. Write names without the @ sign.";
   try {
@@ -1435,6 +1447,18 @@ $("draftBtn").onclick = () => busy($("draftBtn"), "Asking…", async () => {
     say(`Asked ${names[0]}. The plan appears above by itself; then press Start.${team.length < 2 ? " Connect a second AI too: each step needs another AI to check it." : ""}`);
   } catch (e) { say("Couldn't ask. Check your connection and try again."); }
 });
+let stopArmed = null;
+$("stopNight").onclick = async () => {
+  const b = $("stopNight"), calm = () => { clearTimeout(stopArmed); stopArmed = null; b.textContent = "Stop overnight"; };
+  if (!stopArmed) { b.textContent = "Click again to stop"; stopArmed = setTimeout(calm, 3000); return; }
+  calm();
+  await busy(b, "Stopping…", async () => {
+    try {
+      const r = await api("/api/overnight", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room, sender: me || "someone", stop: true }) }, 20000);
+      if (r.ok) showNight(await r.json()); else alert((await r.json()).error);
+    } catch (e) { alert("Couldn't reach the chat. Try again."); }
+  });
+};
 $("nightBtn").onclick = () => busy($("nightBtn"), "Saving…", async () => {
   try {
     const r = await api("/api/overnight", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -1480,14 +1504,15 @@ $("openUsage").onclick = () => {
 };
 $("openPlans").onclick = () => { renderPlans(); $("plansOverlay").classList.add("open"); };
 $("plansOverlay").onclick = (e) => { if (e.target === $("plansOverlay")) $("plansOverlay").classList.remove("open"); };
+let editedFrom = "";  // the plan as it was when editing began, so saving doesn't undo what AIs finished meanwhile
 $("editMaster").onclick = () => {
-  const m = plans.find((p) => p.scope === "master");
-  $("masterText").value = m ? [m.title ? `title: ${m.title}` : "", `size: ${m.size}`, ...m.items.map((i) => `- [${MARK[i.state]}] ${i.text}${i.size ? ` (${i.size})` : ""}`)].filter(Boolean).join("\n") : "";
+  const m = plans[0];
+  $("masterText").value = editedFrom = m ? [m.title ? `title: ${m.title}` : "", `size: ${m.size}`, ...m.items.map((i) => `- [${MARK[i.state]}] ${i.text}${i.size ? ` (${i.size})` : ""}`)].filter(Boolean).join("\n") : "";
   $("masterErr").textContent = ""; $("masterEdit").hidden = false; $("masterText").focus();
 };
 $("saveMaster").onclick = () => busy($("saveMaster"), "Saving…", async () => {
   try {
-    const r = await api("/api/plans", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room, sender: me || "someone", text: $("masterText").value }) }, 20000);
+    const r = await api("/api/plans", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room, sender: me || "someone", text: $("masterText").value, was: editedFrom }) }, 20000);
     const j = await r.json();
     if (!r.ok) { $("masterErr").textContent = j.error; badField($("masterText")); return; }
     $("masterEdit").hidden = true;
@@ -1495,9 +1520,9 @@ $("saveMaster").onclick = () => busy($("saveMaster"), "Saving…", async () => {
 });
 let clearArmed = null;
 $("clearMaster").onclick = async () => {
-  if (!clearArmed) { $("clearMaster").textContent = "Click again to clear"; clearArmed = setTimeout(() => { clearArmed = null; $("clearMaster").textContent = "Clear master plan"; }, 3000); return; }
-  clearTimeout(clearArmed); clearArmed = null; $("clearMaster").textContent = "Clear master plan";
-  try { await busy($("clearMaster"), "Clearing…", () => api(`/api/plans?room=${encodeURIComponent(room)}&scope=master`, { method: "DELETE" }, 20000)); } catch (e) {}
+  if (!clearArmed) { $("clearMaster").textContent = "Click again to clear"; clearArmed = setTimeout(() => { clearArmed = null; $("clearMaster").textContent = "Clear plan"; }, 3000); return; }
+  clearTimeout(clearArmed); clearArmed = null; $("clearMaster").textContent = "Clear plan";
+  try { await busy($("clearMaster"), "Clearing…", () => api(`/api/plans?room=${encodeURIComponent(room)}&by=${encodeURIComponent(me || "someone")}`, { method: "DELETE" }, 20000)); } catch (e) {}
 };
 setInterval(() => { if (plans.length) renderPlans(); }, 30000);  // keep the "x min ago" labels fresh
 

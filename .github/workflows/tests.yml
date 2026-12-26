@@ -11,13 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg zsh
-      - run: for t in api model files_hub files_out zip overnight autowake followup chain pause rooms version lazy_repo etiquette limits sturdy model_pick night_start tools lean restart; do python3 -B tests/t_$t.py || exit 1; done
+      - run: for t in api model files_hub files_out zip overnight autowake followup chain pause rooms version lazy_repo etiquette limits sturdy model_pick night_start tools lean restart one_plan stop; do python3 -B tests/t_$t.py || exit 1; done
   mac:  # connector and Claude app bridge
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - run: command -v ffmpeg || brew install ffmpeg
-      - run: for t in app files_conn; do python3 -B tests/t_$t.py || exit 1; done
+      - run: for t in app files_conn stop; do python3 -B tests/t_$t.py || exit 1; done
   windows:  # the Claude app button and bridge on Windows
     runs-on: windows-latest
     env:
@@ -25,6 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python tests/t_app.py
+      - run: python tests/t_stop.py
       - run: python tests/t_etiquette.py  # the guard, with Windows paths and commands
       - run: pip install cryptography  # only to make test certificates
       - run: python tests/t_wincerts.py

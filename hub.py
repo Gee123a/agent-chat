@@ -122,6 +122,7 @@ PLAN_BLOCK = re.compile(r"```plan(?:[ \t]+(master))?[ \t]*\n(.*?)```", re.S | re
 PLAN_ITEM = re.compile(r"^\s*[-*]\s*\[( |~|>|x|X|!|\?)\]\s*(.+?)\s*$")
 PLAN_STATE = {" ": "todo", "~": "doing", ">": "doing", "x": "done", "X": "done", "!": "blocked", "?": "review"}
 PLAN_MARK = {"todo": " ", "doing": "~", "done": "x", "blocked": "!", "review": "?"}
+PLAN_MAX = 100  # steps
 SIZE_TAG = re.compile(r"\s*\((easy|normal|heavy)\)\s*$", re.I)
 
 
@@ -132,7 +133,7 @@ def parse_plan(body):
     for line in body.splitlines():
         m = PLAN_ITEM.match(line)
         if m:
-            text, item_size = m.group(2).strip(), None
+            text, item_size = re.sub(r"^\d+\.\s+", "", m.group(2).strip()), None  # AIs see the steps numbered
             tag = SIZE_TAG.search(text)
             if tag:
                 item_size, text = tag.group(1).lower(), text[:tag.start()].strip()
@@ -146,7 +147,7 @@ def parse_plan(body):
             size = kv.group(2).lower()
     if not items:
         raise ValueError("A plan needs at least one line like '- [ ] something to do'.")
-    return {"title": title, "size": size, "items": items[:50]}
+    return {"title": title, "size": size, "items": items[:PLAN_MAX]}
 
 
 def extract_plans(text):
@@ -170,11 +171,12 @@ def part_around(text, words, size=600):
 
 
 def render_plan(p, now=None):
-    """A plan as plain text, for showing to an AI."""
-    now = now or time.time()
-    head = f'{p["title"] or ("Master plan" if p["scope"] == "master" else p["owner"] + chr(39) + "s plan")}'
-    lines = [f'{head} (updated {int((now - p["updated"]) // 60)} min ago):']
-    lines += [f'- [{PLAN_MARK[i["state"]]}] {i["text"]}' for i in p["items"]]
+    """The plan as plain text, for showing to an AI. A note is a line of its own, so posting the plan back leaves it out."""
+    lines = [f'{p["title"] or "Plan"} (updated {int(((now or time.time()) - p["updated"]) // 60)} min ago):']
+    for i in p["items"]:
+        lines.append(f'- [{PLAN_MARK[i["state"]]}] {i["n"]}. {i["text"]}')
+        if i["note"] and i["state"] != "done":
+            lines.append(f'  note: {i["note"]}')
     return "\n".join(lines)
 
 
@@ -183,10 +185,40 @@ OVERNIGHT_ADDS = 15   # steps the AIs may add in one night
 OVERNIGHT_REST = 1800  # seconds an AI that failed twice is left alone
 
 
-def new_step(n, text, owner, state, after, locked):
-    return {"n": n, "text": text, "owner": owner, "state": state, "after": after, "locked": locked, "sha": "", "branch": "",
-            "author": "", "authors": [], "reviewer": "", "notes": [], "reason": "", "rejects": 0, "timeouts": 0, "asks": 0}
+def new_step(text, state="todo", size=None, added=False):
+    """A step of the plan, with everything the chat knows about it. Its number is simply its place in the plan."""
+    return {"id": uuid.uuid4().hex[:12], "text": text, "state": state, "size": size, "added": added,
+            "to": "",  # who has to do it, when that isn't who the text names
+            "sha": "", "branch": "", "author": "", "authors": [], "reviewer": "", "notes": [], "reason": "",
+            "rejects": 0, "timeouts": 0, "asks": 0,
+            "by": "", "at": 0, "asked": 0, "pinged": 0}  # the AI that said it is on it, since when, and whether it was checked on
 
+
+def report_lines(text):
+    """The lines of a message without the marks an AI may put around them."""
+    return [line.strip().strip("`*> ").lstrip("-• ").strip() for line in (text or "").splitlines()]
+
+
+def submitted(step, name, sha, branch):
+    step.update(state="review", sha=sha.lower(), branch=branch[:80], author=name, authors=sorted(set(step["authors"]) | {name}))
+
+
+def approved(step, name, sha, ran):
+    if step["state"] != "review" or sha.lower() != step["sha"] or name in step["authors"]:
+        return False
+    step.update(state="done", reviewer=name, reason="", notes=(step["notes"] + [f"{name} ran: {ran[:100]}"])[-5:])
+    return True
+
+
+def sent_back(step, name, why):
+    step.update(state="todo", to=step["author"], rejects=step["rejects"] + 1,
+                notes=(step["notes"] + [f"{name} asked for changes: {why[:120]}"])[-5:])
+    if step["rejects"] >= 2:
+        step.update(state="blocked", reason=f"sent back twice, last: {why[:80]}")
+
+
+class Stopped(Exception):
+    """A person stopped the AI. The text is who."""
 
 
 ROUND_WAIT = 120  # an AI's mention waits this long at most for the others to finish talking
@@ -287,9 +319,10 @@ class Hub:
             self.paused = {k.split(":", 1)[1] for k, in  # rooms where a person told the AIs to stop talking to each other
                            self.db.execute("SELECT key FROM settings WHERE key LIKE 'paused:%'").fetchall()}
             self.resumed = {}  # room -> the last message when a person pressed Resume: the AI streak counts from there
-            for room in [r for r, st in self.overnight.items() if "steps" not in st]:  # saved by the first version: drop it
+            for room in [r for r, st in self.overnight.items() if "current" not in st]:  # saved by the first version: drop it
                 del self.overnight[room]
                 self.db.execute("DELETE FROM settings WHERE key=?", (f"overnight:{room}",))
+            self._one_plan()
             self.db.commit()
             try:  # client message id: lets a retried send be recognised instead of posted twice
                 self.db.execute("ALTER TABLE messages ADD COLUMN cid TEXT")
@@ -315,6 +348,29 @@ class Hub:
                 "tcache INTEGER NOT NULL DEFAULT 0, tthink INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0, "
                 "last REAL NOT NULL DEFAULT 0, PRIMARY KEY(agent, day))")
             self.db.commit()
+
+    def _one_plan(self):
+        """Up to 1.6.3, overnight mode worked on its own copy of the steps. Now there is only the plan (the caller holds the lock)."""
+        for r in self.db.execute("SELECT room, items, updated_by FROM plans WHERE scope='master'").fetchall():
+            items, night = json.loads(r["items"]), self.overnight.get(r["room"], {})
+            if all("id" in i for i in items):
+                continue
+            steps = []
+            for i in night.get("steps") or items:
+                text, note = i["text"], ""
+                if r["updated_by"] == "overnight" and not night:  # notes used to be written behind the text
+                    text, _, note = text.partition(" — ")
+                step = new_step(text)
+                step.update({k: v for k, v in i.items() if k in step and k != "text"})
+                step.update(to=i.get("owner") or "", added=not i.get("locked", True))
+                if note:
+                    step["reason" if step["state"] == "blocked" else "notes"] = note if step["state"] == "blocked" else [note]
+                steps.append(step)
+            self.db.execute("UPDATE plans SET items=? WHERE room=? AND scope='master'", (json.dumps(steps), r["room"]))
+            if night:
+                night = {k: v for k, v in night.items() if k not in ("steps", "title")}
+                self.overnight[r["room"]] = night
+                self.db.execute("UPDATE settings SET value=? WHERE key=?", (json.dumps(night), f"overnight:{r['room']}"))
 
     # ---------------------------------------------------------- messages
     def _quote(self, reply_to, room):
@@ -363,7 +419,7 @@ class Hub:
         if kind == "agent":
             self.touch(room, sender)
         if plans and kind in ("human", "agent"):
-            self.ingest_plans(room, sender, text)  # a ```plan block in a message becomes a shared plan
+            self.ingest_plans(room, sender, kind, text)
         return msg, True
 
     def add_message(self, room, sender, kind, text, cid=None, model=None, plans=True, attach_ids=None):
@@ -506,16 +562,159 @@ class Hub:
     def touch(self, room, agent, now=None):
         self.activity[(room, agent)] = now or time.time()
 
-    def ingest_plans(self, room, sender, text):
+    # A room has one plan. People edit it, AIs report on its steps, and overnight mode hands them out: all of them work on
+    # the same list. night_lock guards it.
+    def plan_row(self, room):
+        with self.lock:
+            return self.db.execute("SELECT * FROM plans WHERE room=? AND scope='master'", (room,)).fetchone()
+
+    def numbered(self, items):
+        """The steps with what follows from their place and text: number, who does it, what comes first."""
+        names = {a["name"].lower(): a["name"] for a in self.agents()}
+        out = []
+        for n, s in enumerate(items, 1):
+            tags = [x.strip().lower() for x in re.findall(r"\(([^()]+)\)", s["text"])]
+            after = re.search(r"\(after\b([^()]*)\)", s["text"], re.I)
+            out.append({**s, "n": n, "owner": s["to"] or next((names[x] for x in tags if x in names), None),
+                        "after": [int(x) for x in re.findall(r"\d+", after.group(1))] if after else []})
+        return out
+
+    def steps(self, room):
+        row = self.plan_row(room)
+        return self.numbered(json.loads(row["items"])) if row else []
+
+    def put_steps(self, room, steps, by=None, title=None, size=None):
+        """Save the plan. Without `by` it is the chat's own bookkeeping, and the plan doesn't count as updated."""
+        row, now = self.plan_row(room), time.time()
+        items = [{k: v for k, v in s.items() if k not in ("n", "owner", "after")} for s in steps]
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO plans(room,scope,owner,title,size,items,updated,updated_by) VALUES(?,'master','master',?,?,?,?,?)",
+                            (room, title if title is not None else row["title"], size or row["size"], json.dumps(items),
+                             now if by else row["updated"], by or row["updated_by"]))
+            self.db.commit()
+        if by:
+            self.touch(room, by, now)
+        view = self.plan_view(self.plan_row(room))
+        self.broadcast(room, {"type": "plan", "plan": view})
+        return view
+
+    def check_steps(self, steps):
+        """Refuse a plan with steps that could never be handed out."""
+        for s in steps:
+            after = re.search(r"\(after\b([^()]*)\)", s["text"], re.I)
+            if after and not re.fullmatch(r"[\d, ]*\d[\d, ]*", after.group(1).strip()):
+                raise ValueError(f"Step {s['n']} has “{after.group(0)}”. Write step numbers, like (after 1) or (after 1, 2).")
+        ready = {s["n"] for s in steps if s["state"] == "done"}
+        while more := {s["n"] for s in steps if set(s["after"]) <= ready} - ready:
+            ready |= more
+        if len(ready) < len(steps):
+            bad = ", ".join(str(s["n"]) for s in steps if s["n"] not in ready)
+            raise ValueError(f"Step {bad} can never start: it waits for a step that doesn't exist, or the steps wait for each other.")
+
+    def save_plan(self, room, parsed, by, was=None):
+        """Put a new version of the plan in place. A step whose text stays the same keeps what is known about it.
+        `was` is the version the person had in front of them: a step they left alone keeps the state it has by now."""
+        with self.night_lock:
+            left, steps = self.steps(room), []
+            seen = {i["text"]: i["state"] for i in was["items"]} if was else {}
+            for item in parsed["items"]:
+                step = next((s for s in left if s["text"] == item["text"]), None)
+                if step:
+                    left.remove(step)
+                else:
+                    step = new_step(item["text"])
+                if item["state"] != step["state"] and not (step.get("n") and seen.get(item["text"]) == item["state"]):
+                    self.set_state(step, item["state"], by)
+                steps.append({**step, "size": item["size"]})
+            steps, task = self.numbered(steps), self.flight.get(room)
+            if room in self.overnight:
+                self.check_steps(steps)
+            view = self.put_steps(room, steps, by, parsed["title"], parsed["size"])
+            step = next((s for s in steps if s["id"] == task["id"]), None) if task else None
+            lost = task and (not step or step["state"] != ("doing" if task["kind"] == "work" else "review"))
+        if lost:  # the step someone is working on was taken out or settled
+            self.stop_work(room, by, task["agent"])
+        return view
+
+    def set_state(self, step, state, by):
+        step.update(state=state, reason="", rejects=0, timeouts=0, asks=0, asked=0, at=time.time(),
+                    by=by if state == "doing" and self.agent(by) else "")
+
+    def ingest_plans(self, room, sender, kind, text):
+        """What a message changes in the plan. ```plan master puts a new plan in place; a plain ```plan (older connectors) only
+        updates the steps it has in common with the plan. Overnight, AIs report on the step they were given and nothing else."""
         for is_master, parsed in extract_plans(text):
-            if is_master and room in self.overnight:  # overnight the chat owns the master plan
-                continue
-            self.save_plan(room, "master" if is_master else sender, "master" if is_master else sender, parsed, sender)
+            try:
+                if kind == "agent" and room in self.overnight:
+                    if is_master:
+                        self.add_message(room, "hub", "system", f"{sender} posted a new plan. It was not used: overnight mode is "
+                                         "working through the current one, and only a person can change it now.")
+                elif is_master or not self.plan_row(room):
+                    self.save_plan(room, parsed, sender)
+                else:
+                    with self.night_lock:
+                        steps, told = self.steps(room), {i["text"]: i["state"] for i in parsed["items"]}
+                        news = [s for s in steps if told.get(s["text"], s["state"]) != s["state"]]
+                        for s in news:
+                            self.set_state(s, told[s["text"]], sender)
+                        if news:
+                            self.put_steps(room, steps, sender)
+            except ValueError as e:
+                self.add_message(room, "hub", "system", f"{sender}'s plan was not used: {e}")
+        if kind == "agent":
+            self.read_report(room, sender, text)
+
+    def read_report(self, room, name, text, handed=False):
+        """An AI says in a message how a step is going. handed: the answer to an overnight step that came in after the night was
+        over, so its work still has to be checked by another AI."""
+        with self.night_lock:
+            if room in self.overnight:
+                return
+            steps, changed = self.steps(room), False
+            for line in report_lines(text) if steps else []:
+                if m := re.match(r"ADD STEP:\s*(.+)", line, re.I):
+                    if len(steps) < PLAN_MAX:
+                        steps, changed = self.numbered(steps + [new_step(m[1][:200], added=True)]), True
+                    continue
+                m = re.match(r"(STEP|REVIEW|NOTE) (\d+)\b[: ]*(.*)", line, re.I)
+                step = next((s for s in steps if s["n"] == int(m[2])), None) if m else None
+                if not step:
+                    continue
+                what, rest = m[1].upper(), m[3]
+                if what == "NOTE" and rest:
+                    step["notes"], changed = (step["notes"] + [f"{name}: {rest[:120]}"])[-5:], True
+                elif what == "STEP" and (m := re.match(r"DONE\b[: ]*(?:([0-9a-f]{7,40})\b\s*(\S*))?", rest, re.I)):
+                    if handed and m[1]:
+                        submitted(step, name, m[1], m[2])
+                    elif handed:
+                        continue
+                    else:
+                        self.set_state(step, "done", name)
+                        step.update(sha=(m[1] or "").lower(), branch=(m[2] or "")[:80], author=name, reviewer="")
+                    changed = True
+                elif what == "STEP" and (m := re.match(r"(DOING|BLOCKED)\b[: ]*(.*)", rest, re.I)):
+                    self.set_state(step, m[1].lower(), name)
+                    if step["state"] == "blocked":
+                        step["reason"] = f"{name}: {m[2][:120]}"
+                    changed = True
+                elif what == "REVIEW" and (m := re.match(r"APPROVE\s+([0-9a-f]{7,40})\s+ran:\s*(\S.*)", rest, re.I)):
+                    changed = approved(step, name, m[1], m[2]) or changed
+                elif what == "REVIEW" and step["state"] == "review" and (m := re.match(r"CHANGES:?\s*(.*)", rest, re.I)):
+                    sent_back(step, name, m[1])
+                    changed = True
+            if changed:
+                self.put_steps(room, steps, name)
 
     # ---------------------------------------------------------- overnight mode
-    # While it is on, the chat owns the master plan. AIs report on one step at a time in a small fixed format,
+    # While it is on, the chat hands out the steps of the plan. AIs report on one step at a time in a small fixed format,
     # nobody approves their own work, and only an approved step counts as progress.
+    def _night(self, room):
+        """How the night is going, with the plan's steps to work on. _night_save writes both back."""
+        state = self.overnight.get(room)
+        return state and {**state, "steps": self.steps(room)}
+
     def _store_overnight(self, room, state):
+        state = state and {k: v for k, v in state.items() if k != "steps"}
         with self.lock:
             if state:
                 self.overnight[room] = state
@@ -535,13 +734,8 @@ class Hub:
         self.broadcast(room, {"type": "overnight", "state": self.overnight_view(room)})
 
     def _night_save(self, room, state):
-        """Keep the state, and show the steps as the room's master plan."""
         self._store_overnight(room, state)
-        items = []
-        for s in state["steps"]:
-            extra = s["reason"] if s["state"] == "blocked" else (s["notes"][-1] if s["notes"] else "")
-            items.append({"text": f"{s['text']} — {extra}"[:200] if extra else s["text"], "state": s["state"], "size": None})
-        self.save_plan(room, "master", "master", {"title": state["title"], "size": "normal", "items": items}, "overnight")
+        self.put_steps(room, state["steps"], "overnight")
 
     def last_id(self, room):
         with self.lock:
@@ -552,45 +746,37 @@ class Hub:
             if hours <= 0:
                 if room in self.overnight:
                     self.end_overnight(room, f"{by} stopped it")
+                    self.stop_work(room, by, people=False)
                 return
-            master = next((p for p in self.plans_in(room) if p["scope"] == "master"), None)
-            if not master or master["done"] >= master["total"]:
-                raise ValueError("Overnight mode needs a master plan with steps still to do. Add one first.")
-            names = {a["name"].lower(): a["name"] for a in self.agents()}
-            steps = []
-            for n, item in enumerate(master["items"], 1):
-                text = item["text"].split(" — ")[0]
-                owner = next((names[x.strip().lower()] for x in re.findall(r"\(([^()]+)\)", text) if x.strip().lower() in names), None)
-                after = re.search(r"\(after\b([^()]*)\)", text, re.I)
-                if after and not re.fullmatch(r"[\d, ]*\d[\d, ]*", after.group(1).strip()):
-                    raise ValueError(f"Step {n} has “{after.group(0)}”. Write step numbers, like (after 1) or (after 1, 2).")
-                steps.append(new_step(n, text, owner, "done" if item["state"] == "done" else "todo",
-                                      [int(x) for x in re.findall(r"\d+", after.group(1))] if after else [], True))
-            ready = {s["n"] for s in steps if s["state"] == "done"}
-            while more := {s["n"] for s in steps if set(s["after"]) <= ready} - ready:
-                ready |= more
-            if len(ready) < len(steps):
-                bad = ", ".join(str(s["n"]) for s in steps if s["n"] not in ready)
-                raise ValueError(f"Step {bad} can never start: it waits for a step that doesn't exist, or the steps wait for each other.")
+            steps = self.steps(room)
+            if all(s["state"] == "done" for s in steps):
+                raise ValueError("Overnight mode needs a plan with steps still to do. Add one first.")
+            self.check_steps(steps)
+            for s in steps:  # what still needs a check gets its check; everything else that isn't done starts over
+                if s["state"] != "done" and not (s["state"] == "review" and s["sha"]):
+                    self.set_state(s, "todo", by)
             self.set_paused(room, False, by)  # overnight mode is the AIs working together
             now, last = time.time(), self.last_id(room)
             hours = min(hours, 24)
-            self._night_save(room, {"title": master["title"], "until": now + hours * 3600, "max": max(0, max_messages),
+            self._night_save(room, {"until": now + hours * 3600, "max": max(0, max_messages),
                                     "since": last, "mark": last, "nudged": False, "added": 0, "steps": steps,
-                                    "fails": {}, "out": {}, "current": 0, "waiting": ""})
+                                    "fails": {}, "out": {}, "current": "", "waiting": ""})
             self.flight.pop(room, None)
             self._night_announce(room)
             self.add_message(room, "hub", "system",
-                             f"{by} turned on overnight mode for {hours:g} hours. The AIs work through the master plan one step "
+                             f"{by} turned on overnight mode for {hours:g} hours. The AIs work through the plan one step "
                              "at a time, and every step is checked by a different AI before it counts as done.")
         self.night_tick(room)
 
     def end_overnight(self, room, why):
         with self.night_lock:
-            state = self.overnight.get(room)
+            state = self._night(room)
             if not state:
                 return
-            self._night_save(room, state)  # the plan shows how every step really ended
+            for s in state["steps"]:
+                if s["state"] == "doing":
+                    s["state"] = "todo"
+            self._night_save(room, state)
             self._store_overnight(room, None)
             self.flight.pop(room, None)
             self._night_announce(room)
@@ -604,7 +790,7 @@ class Hub:
                     what = f"stuck: {s['reason']}"
                 else:
                     what = "not finished"
-                added = "" if s["locked"] else " [added by an AI]"
+                added = " [added by an AI]" if s["added"] else ""
                 lines.append(f"{s['n']}. {s['text']}{added} — {what}")
             self.add_message(room, "hub", "system", "\n".join(lines))
 
@@ -619,7 +805,7 @@ class Hub:
     def night_tick(self, room):
         """Give out the next piece of work if nobody is busy. Also run by a timer, so silence never lasts."""
         with self.night_lock:
-            state = self.overnight.get(room)
+            state = self._night(room)
             if not state:
                 return
             if state["until"] <= time.time():  # even if someone still looks busy
@@ -631,10 +817,11 @@ class Hub:
             if state["max"] and sent >= state["max"]:
                 return self.end_overnight(room, f"the AIs sent {sent} messages, the maximum you set")
             if quiet >= OVERNIGHT_STALL:
-                step = next((s for s in state["steps"] if s["n"] == state["current"] and s["state"] in ("todo", "doing", "review")), None)
+                step = next((s for s in state["steps"] if s["id"] == state["current"] and s["state"] in ("todo", "doing", "review")), None)
                 if state["nudged"] and step:
                     step["state"], step["reason"] = "blocked", "a lot of talk and nothing approved"
                 state.update(nudged=not state["nudged"], mark=self.last_id(room))
+                self._night_save(room, state)
             now = time.time()
             here = [a for a in self.agents() if (a["mode"] == "a2a" or a["name"] in self.online) and self.is_member(room, a["name"])
                     and state["out"].get(a["name"], 0) <= now]
@@ -680,12 +867,12 @@ class Hub:
 
     def _night_dispatch(self, room, state, kind, step, agent):
         n, name = step["n"], agent["name"]
-        state.update(current=n, waiting="")
+        state.update(current=step["id"], waiting="")
         board = "\n".join(f"  {s['n']}. [{s['state']}] {s['text']}" for s in state["steps"])
         notes = "".join(f"\nNote on this step: {x}" for x in step["notes"][-3:])
         nudge = "\nThe team has talked for a while with nothing approved: decide and act now." if state["nudged"] else ""
         if kind == "work":
-            step["state"] = "doing"
+            step.update(state="doing", by=name, at=time.time(), asked=0)
             short = f"Overnight: @{name}, step {n}: {step['text']}"
             ask = (f"Do step {n}: {step['text']}\nWhen it is finished, commit, PUSH your branch, and end your reply with one line:\n"
                    f"STEP {n} DONE <commit sha> <branch>\nIf you cannot do it, end with:\nSTEP {n} BLOCKED: <why>")
@@ -700,56 +887,48 @@ class Hub:
                 "@mention a teammate only to ask for ideas or help. Never tell anyone to start a step: the chat hands out all the work.")
         self._night_save(room, state)
         msg = self.add_message(room, "hub", "system", short)
-        self.flight[room] = {"agent": name, "n": n, "kind": kind, "mid": msg["id"]}
+        self.flight[room] = {"agent": name, "id": step["id"], "n": n, "kind": kind, "mid": msg["id"]}
         self.set_thinking(room, name, True)
         threading.Thread(target=self.deliver, args=(agent, {**msg, "text": full, "night": msg["id"]}), daemon=True).start()
 
     def night_reply(self, room, mid, text):
         """The reply to a task the chat handed out. Only here are results and verdicts accepted."""
         with self.night_lock:
-            state, task = self.overnight.get(room), self.flight.get(room)
+            state, task = self._night(room), self.flight.get(room)
             if not state or not task or task["mid"] != mid:
                 return False
             self.flight.pop(room)
             name, n = task["agent"], task["n"]
-            step = next(s for s in state["steps"] if s["n"] == n)
+            step = next((s for s in state["steps"] if s["id"] == task["id"]), None)
+            if not step:
+                return False
             state["fails"].pop(name, None)
             verdict = False
-            for line in (text or "").splitlines():
-                line = line.strip().strip("`*> ").lstrip("-• ").strip()
+            for line in report_lines(text):
                 if m := re.match(r"NOTE (\d+):\s*(.+)", line, re.I):
                     for s in state["steps"]:
                         if s["n"] == int(m.group(1)):
                             s["notes"] = (s["notes"] + [f"{name}: {m.group(2)[:120]}"])[-5:]
                 elif m := re.match(r"ADD STEP:\s*(.+)", line, re.I):
-                    if state["added"] < OVERNIGHT_ADDS:
+                    if state["added"] < OVERNIGHT_ADDS and len(state["steps"]) < PLAN_MAX:
                         state["added"] += 1
-                        body = m.group(1)[:200]
-                        names = {a["name"].lower(): a["name"] for a in self.agents()}
-                        owner = next((names[x.strip().lower()] for x in re.findall(r"\(([^()]+)\)", body) if x.strip().lower() in names), None)
-                        state["steps"].append(new_step(len(state["steps"]) + 1, body, owner, "todo", [], False))
+                        state["steps"] = self.numbered(state["steps"] + [new_step(m.group(1)[:200], added=True)])
+                        step = next(s for s in state["steps"] if s["id"] == task["id"])
                 elif m := re.match(rf"STEP {n} DONE\s+([0-9a-f]{{7,40}})\b\s*(\S*)", line, re.I):
                     if task["kind"] == "work":
-                        step.update(state="review", sha=m.group(1).lower(), branch=m.group(2)[:80], author=name)
-                        step["authors"] = sorted(set(step["authors"]) | {name})
+                        submitted(step, name, m.group(1), m.group(2))
                         verdict = True
                 elif m := re.match(rf"STEP {n} BLOCKED:?\s*(.*)", line, re.I):
                     if task["kind"] == "work":
                         step.update(state="blocked", reason=f"{name}: {m.group(1)[:120]}")
                         verdict = True
                 elif m := re.match(rf"REVIEW {n} APPROVE\s+([0-9a-f]{{7,40}})\s+ran:\s*(\S.*)", line, re.I):
-                    if task["kind"] == "review" and m.group(1).lower() == step["sha"] and name not in step["authors"]:
-                        step.update(state="done", reviewer=name)
-                        step["notes"] = (step["notes"] + [f"{name} ran: {m.group(2)[:100]}"])[-5:]
+                    if task["kind"] == "review" and approved(step, name, m.group(1), m.group(2)):
                         state.update(mark=self.last_id(room), nudged=False)
                         verdict = True
                 elif m := re.match(rf"REVIEW {n} CHANGES:?\s*(.*)", line, re.I):
                     if task["kind"] == "review":
-                        step["rejects"] += 1
-                        step["notes"] = (step["notes"] + [f"{name} asked for changes: {m.group(1)[:120]}"])[-5:]
-                        step.update(state="todo", owner=step["author"])
-                        if step["rejects"] >= 2:
-                            step.update(state="blocked", reason=f"sent back twice, last: {m.group(1)[:80]}")
+                        sent_back(step, name, m.group(1))
                         verdict = True
             if not verdict:
                 asking = any(x.lower() != name.lower() and self.agent(x) for x in MENTION_RE.findall(text or ""))
@@ -765,12 +944,14 @@ class Hub:
 
     def night_failed(self, room, mid, error):
         with self.night_lock:
-            state, task = self.overnight.get(room), self.flight.get(room)
+            state, task = self._night(room), self.flight.get(room)
             if not state or not task or task["mid"] != mid:
                 return
             self.flight.pop(room)
             name = task["agent"]
-            step = next(s for s in state["steps"] if s["n"] == task["n"])
+            step = next((s for s in state["steps"] if s["id"] == task["id"]), None)
+            if not step:
+                return
             if task["kind"] == "work":
                 step["state"] = "todo"
             if "too long" in error or "timed out" in error.lower():  # our connectors, and agents reached by URL
@@ -795,110 +976,83 @@ class Hub:
                 except Exception as e:
                     print(f"  ! overnight error: {e}", flush=True)
 
-    def save_plan(self, room, scope, owner, parsed, by):
-        now = time.time()
+    def delete_plan(self, room, by="someone"):
+        self.end_overnight(room, f"{by} cleared the plan")
+        self.stop_work(room, by, people=False, quiet=True)
         with self.lock:
-            self.db.execute(
-                "INSERT OR REPLACE INTO plans(room,scope,owner,title,size,items,updated,updated_by,stalled,pinged) "
-                "VALUES(?,?,?,?,?,?,?,?,0,0)",
-                (room, scope, owner, parsed["title"], parsed["size"], json.dumps(parsed["items"]), now, by))
+            self.db.execute("DELETE FROM plans WHERE room=? AND scope='master'", (room,))
             self.db.commit()
-            row = self.db.execute("SELECT * FROM plans WHERE room=? AND scope=?", (room, scope)).fetchone()
-        self.touch(room, by, now)
-        view = self.plan_view(row)
-        self.broadcast(room, {"type": "plan", "plan": view})
-        return view
-
-    def delete_plan(self, room, scope):
-        with self.lock:
-            self.db.execute("DELETE FROM plans WHERE room=? AND scope=?", (room, scope))
-            self.db.commit()
-        self.broadcast(room, {"type": "plan", "plan": {"scope": scope, "deleted": True}})
-
-    def plan_rows(self, room):
-        with self.lock:
-            return self.db.execute("SELECT * FROM plans WHERE room=? ORDER BY scope!='master', owner", (room,)).fetchall()
+        self.broadcast(room, {"type": "plan", "plan": {"scope": "master", "deleted": True}})
 
     def plan_view(self, r, now=None):
-        now = now or time.time()
         items = json.loads(r["items"])
-        doing = [i for i in items if i["state"] == "doing"]
-        size = max([i.get("size") or r["size"] for i in doing] or [r["size"]], key=lambda s: STALL_MINUTES[s])
-        agent = self.agent(r["owner"]) if r["scope"] != "master" else None
-        return {"room": r["room"], "scope": r["scope"], "owner": r["owner"], "title": r["title"], "size": r["size"],
-                "items": items, "updated": r["updated"], "updatedBy": r["updated_by"], "now": now,
-                "lastActivity": max(r["updated"], self.activity.get((r["room"], r["owner"]), 0)),
-                "threshold": STALL_MINUTES[size], "stalled": r["stalled"], "doing": len(doing),
-                "done": sum(i["state"] == "done" for i in items), "total": len(items), "agent": bool(agent),
-                "online": bool(agent and (agent["mode"] == "a2a" or agent["name"] in self.online))}
+        return {"room": r["room"], "scope": "master", "title": r["title"], "size": r["size"],
+                "items": [{"n": n, "text": i["text"], "state": i["state"], "size": i["size"],
+                           "note": i["reason"] if i["state"] == "blocked" else (i["notes"] or [""])[-1]} for n, i in enumerate(items, 1)],
+                "updated": r["updated"], "updatedBy": r["updated_by"], "now": now or time.time(),
+                "stalled": max([i["asked"] for i in items if i["state"] == "doing"], default=0),
+                "done": sum(i["state"] == "done" for i in items), "total": len(items)}
 
     def plans_in(self, room, now=None):
-        return [self.plan_view(r, now) for r in self.plan_rows(room)]
+        """The room's plan, as a list of one or none."""
+        row = self.plan_row(room)
+        return [self.plan_view(row, now)] if row else []
 
     def plans_for(self, room, name):
-        """The master plan, this agent's own plan, and the master items that mention it."""
-        views = {r["scope"]: self.plan_view(r) for r in self.plan_rows(room)}
-        master = views.get("master")
-        mine = next((v for k, v in views.items() if k != "master" and k.lower() == name.lower()), None)
-        assigned = [i["text"] for i in (master["items"] if master else [])
-                    if name.lower() in i["text"].lower() and i["state"] != "done"]
-        return {"master": render_plan(master) if master else "", "mine": render_plan(mine) if mine else "",
-                "assigned": assigned}
-
-    def _mark_stalled(self, r, level, pinged):
-        with self.lock:
-            self.db.execute("UPDATE plans SET stalled=?, pinged=? WHERE room=? AND scope=?",
-                            (level, pinged, r["room"], r["scope"]))
-            self.db.commit()
-            row = self.db.execute("SELECT * FROM plans WHERE room=? AND scope=?", (r["room"], r["scope"])).fetchone()
-        self.broadcast(r["room"], {"type": "plan", "plan": self.plan_view(row)})
+        """The plan, the open steps that name this AI, and the next few that nobody is named for."""
+        row, steps = self.plan_row(room), [s for s in self.steps(room) if s["state"] != "done"]
+        named = re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])", re.I)
+        line = lambda s: f"{s['n']}. {s['text']}"  # noqa: E731
+        return {"master": render_plan(self.plan_view(row)) if row else "",
+                "assigned": [line(s) for s in steps if s["owner"] == name or named.search(s["text"])],
+                "open": [line(s) for s in steps if not s["owner"] and s["state"] == "todo"][:3]}
 
     def check_stalls(self, now=None):
-        """An AI whose plan has items in progress but shows no sign of life gets checked on, once, then escalated."""
+        """An AI that said it is on a step but shows no sign of life gets checked on, once, then a person is told."""
         now = now or time.time()
         with self.lock:
-            rows = self.db.execute("SELECT * FROM plans WHERE scope != 'master'").fetchall()
-        for r in rows:
-            if r["room"] in self.overnight or r["room"] in self.paused:  # overnight does its own chasing
+            rows = self.db.execute("SELECT room, size FROM plans WHERE scope='master'").fetchall()
+        for room, size in rows:
+            if room in self.overnight or room in self.paused:  # overnight does its own chasing
                 continue
-            v = self.plan_view(r, now)
-            if not v["agent"]:
-                continue  # people aren't chased
-            idle, limit = now - v["lastActivity"], v["threshold"] * 60
-            if not v["doing"] or idle <= limit:
-                if r["stalled"]:
-                    self._mark_stalled(r, 0, 0)  # it recovered, or has nothing in progress
-                continue
-            minutes = int(idle // 60)
-            if r["stalled"] == 0:
-                self._mark_stalled(r, 1, now)
-                self.stall_notice(r, v, minutes, first=True)
-            elif r["stalled"] == 1 and now - r["pinged"] > limit:
-                self._mark_stalled(r, 2, now)
-                self.stall_notice(r, v, minutes, first=False)
+            notices = []
+            with self.night_lock:
+                steps, changed = self.steps(room), False
+                for name in sorted({s["by"] for s in steps if s["state"] == "doing" and s["by"]}):
+                    mine = [s for s in steps if s["state"] == "doing" and s["by"] == name]
+                    limit = 60 * max(STALL_MINUTES[s["size"] or size] for s in mine)
+                    idle = now - max([s["at"] for s in mine] + [self.activity.get((room, name), 0)])
+                    level = max(s["asked"] for s in mine)
+                    new = (0 if idle <= limit else 1 if not level else
+                           2 if level == 1 and now - max(s["pinged"] for s in mine) > limit else level)
+                    if new != level and self.agent(name):
+                        changed = True
+                        for s in mine:
+                            s.update(asked=new, pinged=now)
+                        if new:
+                            notices.append((name, mine, int(idle // 60), new == 1))
+                if changed:
+                    self.put_steps(room, steps)
+            for notice in notices:
+                self.stall_notice(room, *notice)
 
-    def stall_notice(self, r, v, minutes, first):
-        room, owner = r["room"], r["owner"]
-        what = ", ".join(f'"{i["text"]}"' for i in v["items"] if i["state"] == "doing")[:160]
+    def stall_notice(self, room, owner, steps, minutes, first):
+        what = ", ".join(f'step {s["n"]} "{s["text"]}"' for s in steps)[:160]
         if not first:
             self.add_message(room, "hub", "system",
-                             f"{owner} still hasn't updated its plan after {minutes} min ({what}). A person may need to step in.")
+                             f"Still no sign of life from {owner} after {minutes} min ({what}). A person may need to step in.")
             return
         agent = self.agent(owner)
         busy = any(s["state"] in ("queued", "delivered", "working") for d in list(self.deliveries.values())
                    if d["room"] == room for a, s in d["agents"].items() if a == owner)
         if agent["mode"] == "connected" and owner not in self.online:
-            self.add_message(room, "hub", "system",
-                             f"{owner} is offline, but its plan has {what} in progress with no update for {minutes} min.")
+            self.add_message(room, "hub", "system", f"{owner} is offline, but {what} is still in progress, with no update for {minutes} min.")
         elif busy:
-            self.add_message(room, "hub", "system",
-                             f"{owner} is still running a task, but its plan ({what}) has had no update for {minutes} min.")
+            self.add_message(room, "hub", "system", f"{owner} is still working on something, but {what} has had no update for {minutes} min.")
         else:
-            note = self.add_message(room, "hub", "system",
-                                    f"{owner} hasn't updated its plan for {minutes} min ({what}). Checking in.")
-            text = (f'Status check from the room: your plan has {what} marked in progress, with no update for '
-                    f'{minutes} minutes. Reply with a short status. If you finished something or got blocked, post '
-                    'your updated plan in a ```plan block so everyone sees it. If you are still working, say what is taking long.')
+            note = self.add_message(room, "hub", "system", f"{owner} has given no update on {what} for {minutes} min. Checking in.")
+            text = (f"Status check from the room: the plan has {what} in progress by you, with no update for {minutes} minutes. Reply with a "
+                    "short status, and end with a line like STEP 3 DONE, STEP 3 DOING or STEP 3 BLOCKED: <why>, with the step's number.")
             msg = {"id": note["id"], "room": room, "sender": "hub", "kind": "system", "text": text}
             threading.Thread(target=self.deliver, args=(agent, msg), daemon=True).start()
 
@@ -1129,7 +1283,7 @@ class Hub:
             self.db.commit()
         self.agents_changed()
 
-    def agent_poll(self, name, role, backend, folder, session, repo="", access="", model="", effort="", device="", rooms="", models=""):
+    def agent_poll(self, name, role, backend, folder, session, repo="", access="", model="", effort="", device="", rooms="", models="", stops=False):
         """A connect.py listener checks in. Returns its task queue."""
         def make_card(repo=repo):
             return {
@@ -1158,7 +1312,7 @@ class Hub:
         # a new run of connect.py gets a fresh queue, so an old dead connection
         # can't swallow its messages
         entry = {"queue": queue.Queue(), "seen": time.time(), "session": session, "repo": repo, "models": models,
-                 "make_card": make_card, "device": device}
+                 "make_card": make_card, "device": device, "stops": stops}
         previous = self.online.get(name)
         while previous:  # work still waiting for the connection that just died goes to the new one
             try:
@@ -1494,12 +1648,46 @@ class Hub:
             if not agent:
                 self.close_task(r["id"])
                 continue
+            if flight and "id" not in flight:  # handed out by a version up to 1.6.3
+                flight["id"] = next((s["id"] for s in self.steps(msg["room"]) if s["n"] == flight["n"]), "")
             if flight and msg["room"] in self.overnight:  # the overnight step it was on is still out, so it isn't handed out twice
                 self.flight[msg["room"]] = flight
-            slot = self.open_slot(r["id"], {"msgId": msg["id"], "room": msg["room"], "agent": agent["name"]})
+            slot = self.open_slot(r["id"], {"msgId": msg["id"], "room": msg["room"], "agent": agent["name"], "msg": msg})
             self.set_thinking(msg["room"], agent["name"], True)
             threading.Thread(target=self.deliver, args=(agent, msg, {"id": r["id"], "slot": slot, "fetched": r["fetched"],
                                                                      "request": json.loads(r["request"])}), daemon=True).start()
+
+    def stop_work(self, room, by, name=None, people=True, quiet=False):
+        """Stop what one AI, or every AI, is doing in a room. people: also answers a person is waiting for.
+        Returns the names of the AIs that were stopped."""
+        slots, old = {}, set()
+        for task_id, slot in list(self.pending.items()):
+            meta = slot["meta"] or {}
+            if (meta.get("room") != room or (name and meta["agent"].lower() != name.lower()) or slot["event"].is_set()
+                    or (not people and (meta.get("msg") or {}).get("kind") == "human")):
+                continue
+            slots[task_id] = slot
+            entry = self.online.get(meta["agent"])
+            if entry:
+                entry["queue"].put({"type": "stop", "stop": task_id})
+            if not (entry and entry.get("stops")):
+                old.add(meta["agent"])
+        names = sorted({s["meta"]["agent"] for s in slots.values()})
+        with self.night_lock:
+            state, task = self._night(room), self.flight.get(room)
+            if state and task and any(s["meta"]["msgId"] == task["mid"] for s in slots.values()):
+                self.flight.pop(room)
+                for s in state["steps"]:
+                    if s["id"] == task["id"] and s["state"] in ("doing", "review"):
+                        s.update(state="blocked", reason=f"stopped by {by}")
+                self._night_save(room, state)
+        for slot in slots.values():
+            slot["stopped"] = by
+            slot["event"].set()
+        if names and not quiet:
+            self.add_message(room, "hub", "system", f"{by} stopped {', '.join(names)}. Work that wasn't finished may be left half done." + (
+                f" {', '.join(sorted(old))} may carry on in the background until reconnected: its connector is too old to be stopped." if old else ""))
+        return names
 
     def open_slot(self, task_id, meta):
         slot = self.pending[task_id] = {"event": threading.Event(), "response": None, "meta": meta}
@@ -1553,6 +1741,8 @@ class Hub:
                     reply = self.add_reply(room, name, text, model, not late, files)
                     # a reported result wakes nobody: the chat hands out what comes next, so nobody runs ahead
                     result = bool(msg.get("night")) and not late and self.night_reply(room, msg["night"], text)
+                    if late:  # the night is over, but the work counts
+                        self.read_report(room, name, text, handed=True)
                 self.set_delivery(mid, room, name, "replied")
                 if not late and not result:
                     self.route(reply if status else self.auto_route(msg, reply))
@@ -1562,6 +1752,8 @@ class Hub:
                     self.add_message(room, "hub", "system", f"{name} had nothing to add to {msg['sender']}.")
                 if msg.get("night"):
                     self.night_reply(room, msg["night"], "")
+        except Stopped as e:  # stop_work has told the room and dealt with the step
+            self.set_delivery(mid, room, name, "failed", f"stopped by {e}")
         except Exception as e:
             if msg.get("night"):
                 self.night_failed(room, msg["night"], str(e))
@@ -1579,9 +1771,11 @@ class Hub:
             entry = self.online.get(name)
             if resumed and not resumed["fetched"]:  # it never got the question: hand it over once it has reconnected
                 end = time.time() + 2 * AGENT_OFFLINE_AFTER
-                while not entry and time.time() < end:
+                while not entry and time.time() < end and not slot["event"].is_set():
                     time.sleep(0.5)
                     entry = self.online.get(name)
+            if slot.get("stopped"):
+                raise Stopped(slot["stopped"])
             if not entry and not (resumed and resumed["fetched"]):
                 raise RuntimeError("it just went offline")
             if msg and not resumed:
@@ -1600,6 +1794,8 @@ class Hub:
                     break
             else:
                 raise RuntimeError("it took too long")
+            if slot.get("stopped"):
+                raise Stopped(slot["stopped"])
             return slot["response"]
         finally:
             self.close_task(task_id)
@@ -1851,7 +2047,7 @@ MCP_TOOLS = [
          "skip": {"type": "integer", "description": "Leave out this many of the newest ones, to read further back"}}}},
     {"name": "read_plan",
      "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
-     "description": "Read a room's master plan and your own plan, with every step and its state.",
+     "description": "Read a room's plan, with every step, its number and its state.",
      "inputSchema": {"type": "object", "properties": {
          "room": {"type": "string", "description": "Room name (default general)"}}}},
     {"name": "list_agents",
@@ -1914,8 +2110,7 @@ def mcp_handle(hub, name, req):
                     f"{' (system)' if m['kind'] == 'system' else ''}]: {m['text']}"
                     for m in msgs) or (f"#{room} has no messages that old." if skip else f"#{room} has no messages yet.")
             elif tool == "read_plan":
-                plans = hub.plans_for(args.get("room") or "general", name)
-                text = (f"Master plan:\n{plans['master'] or '(none yet)'}\n\nYour plan:\n{plans['mine'] or '(none yet)'}")
+                text = hub.plans_for(args.get("room") or "general", name)["master"] or "This room has no plan yet."
             elif tool == "set_task":
                 hub.set_task(name, args.get("text", ""))
                 text = "Task line updated."
@@ -2249,18 +2444,16 @@ def make_handler(hub):
                 room = hub.norm_room(data.get("room"))
                 hub.set_team_repo(room, url)
                 self.send_json({"url": url, "room": room})
-            elif u.path == "/api/plans":  # a person edits the master plan from the page
+            elif u.path == "/api/plans":  # a person edits the plan from the page
                 room = re.sub(r"[^a-z0-9_\-]+", "-", (data.get("room") or "general").lower())[:40]
-                if room in hub.overnight:
-                    return self.send_json({"error": "Stop overnight mode to edit the plan."}, 409)
-                text = str(data.get("text") or "")
-                block = extract_plans(text)
+                def read(text):
+                    block = extract_plans(text)
+                    return block[0][1] if block else parse_plan(text)
                 try:
-                    parsed = block[0][1] if block else parse_plan(text)
+                    was = read(data["was"]) if data.get("was") else None  # what the person had in front of them
+                    self.send_json(hub.save_plan(room, read(str(data.get("text") or "")), (data.get("sender") or "someone").strip()[:40], was))
                 except ValueError as e:
                     return self.send_json({"error": str(e)}, 400)
-                by = (data.get("sender") or "someone").strip()[:40]
-                self.send_json(hub.save_plan(room, "master", "master", parsed, by))
             elif u.path == "/api/overnight":
                 room = re.sub(r"[^a-z0-9_\-]+", "-", (data.get("room") or "general").lower())[:40]
                 try:
@@ -2311,6 +2504,11 @@ def make_handler(hub):
                     hub.set_model(str(data.get("name", "")), data.get("model", ""))
                 except ValueError as e:
                     return self.send_json({"error": str(e)}, 400)
+                self.send_json({"ok": True})
+            elif u.path == "/api/agents/stop":
+                room, name = hub.norm_room(data.get("room")), str(data.get("name", ""))
+                if not hub.stop_work(room, str(data.get("sender") or "someone").strip()[:40], name or None):
+                    return self.send_json({"error": f"{name or 'No AI'} isn't doing anything here that can be stopped."}, 409)
                 self.send_json({"ok": True})
             elif u.path == "/api/agents/task":
                 try:
@@ -2363,9 +2561,7 @@ def make_handler(hub):
                 self.send_json({"ok": True})
             elif u.path == "/api/plans":
                 room = re.sub(r"[^a-z0-9_\-]+", "-", q.get("room", "general").lower())[:40]
-                if room in hub.overnight and q.get("scope", "master") == "master":
-                    return self.send_json({"error": "Stop overnight mode to clear the plan."}, 409)
-                hub.delete_plan(room, q.get("scope", "master"))
+                hub.delete_plan(room, q.get("by", "someone")[:40])
                 self.send_json({"ok": True})
             else:
                 self.send_json({"error": "not found"}, 404)
@@ -2409,7 +2605,7 @@ def make_handler(hub):
                 tasks_q = hub.agent_poll(name, qs.get("role", ""), qs.get("backend", "claude-code"),
                                          qs.get("folder", ""), qs.get("session", ""), qs.get("repo", "")[:240],
                                          qs.get("access", "")[:10], qs.get("model", "")[:60], qs.get("effort", "")[:10],
-                                         qs.get("device", "")[:64], qs.get("rooms", "")[:200], qs.get("models", "")[:1500])
+                                         qs.get("device", "")[:64], qs.get("rooms", "")[:200], qs.get("models", "")[:1500], qs.get("stops") == "1")
             except NameTaken as e:
                 return self.send_json({"error": "name_taken", "message": str(e)}, 403)
             except NameBusy as e:

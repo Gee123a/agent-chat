@@ -11,7 +11,7 @@ h, srv = hub.serve(PORT, "127.0.0.1", db=f"{tmp}/n.db")
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 for n in ("a-ai", "b-ai"):
     h.save_agent(n, "", {"name": n, "description": n}, "connected"); h.online[n] = {"queue": queue.Queue(), "seen": 9e12, "session": "x"}
-h.save_plan("r1", "master", "master", {"title": "t", "size": "normal", "items": [{"text": "do it (a-ai)", "state": "todo", "size": None}]}, "x")
+h.save_plan("r1", {"title": "t", "size": "normal", "items": [{"text": "do it (a-ai)", "state": "todo", "size": None}]}, "x")
 def post(body):
     req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/overnight", data=json.dumps({"room": "r1", "sender": "me", **body}).encode(), method="POST", headers={"Content-Type": "application/json"})
     try:

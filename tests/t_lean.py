@@ -14,7 +14,7 @@ H = [{"sender": "maya", "kind": "human", "text": f"m{i}. " + "x" * 5000} for i i
 master = "Big plan (updated 3 min ago):\n" + "\n".join(f"- [{'x' if i < 8 else ' '}] step {i} (bot)" for i in range(10))
 def prompt(history=H, lookup="LOOK HERE", plans=None, fresh=False):
     meta = {"room": "r", "sender": "maya", "history": history + [{"sender": "maya", "kind": "human", "text": "the question"}],
-            "plans": plans or {"master": master, "mine": "Mine (updated 1 min ago):\n- [x] done thing", "assigned": ["step 8 (bot)", "step 9 (bot)"]}}
+            "plans": plans or {"master": master, "assigned": ["step 8 (bot)", "step 9 (bot)"]}}
     return connect.build_prompt("bot", "", "the question", meta, None, lookup, fresh)
 system, user = prompt()
 check("only the last 3 messages are in it", all(f"m{i}. " in user for i in (16, 17, 18)) and "m15. " not in user)
@@ -23,8 +23,7 @@ check("it says how many it missed", "(16 or more other messages" in user, user[:
 check("since its own last message when that is known", "(5 other messages since you last wrote" in prompt(H[:10] + [{"sender": "bot", "kind": "agent", "text": "hi"}] + H[11:])[1])
 check("the question is whole and last", user.endswith("New message from maya:\nthe question"))
 check("the master plan is one line plus its own open steps", "8 of 10 steps done" in system and "step 3" not in system and "step 9 (bot)" in system)
-check("its own finished plan is one line, an open one is whole", "every step done" in system and "done thing" not in system
-      and "- [~] busy" in prompt(plans={"master": "", "mine": "Mine:\n- [x] a\n- [~] busy"})[0])
+check("and the next steps that nobody is named for", "nobody is named for:\n- 4. free" in prompt(plans={"master": master, "open": ["4. free"]})[0] and "nobody is named for" not in system)
 check("it says how to look things up", "LOOK HERE" in system)
 check("its own earlier message is not sent back to it", "my words" not in prompt(H[:18] + [{"sender": "bot", "kind": "agent", "text": "my words"}])[1])
 check("a new conversation gets the recent chat once", "m12. " in prompt(fresh=True)[1] and "LOOK HERE" in prompt(fresh=True)[0])
@@ -39,7 +38,7 @@ h.save_agent("bot", "", {"name": "bot"}, "connected")
 run = lambda c, *a: connect.chat_command(url, KEY, "bot", c, list(a))
 check("`read` gives the last 10", run("read", "r").count("\n") == 9 and "m11." in run("read", "r"), run("read", "r"))
 check("`read r 2 4` goes further back", run("read", "r", "2", "4") == "[maya]: m6.\n[maya]: m7.", run("read", "r", "2", "4"))
-check("`plan` shows the plans", "Master plan:" in run("plan", "r"))
+check("`plan` shows the plan", "no plan yet" in run("plan", "r"))
 
 # ---- long conversations and usage, with stand-ins for the tools
 if os.name != "nt":

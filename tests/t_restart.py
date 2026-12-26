@@ -60,10 +60,10 @@ finally:
 h = hub.Hub(f"{T}/n.db", 5, ""); out = []
 def online(h):
     for n in ("ana", "bo"): h.save_agent(n, "", {"name": n, "description": n}, "connected"); h.online[n] = {"seen": time.time() + 1e9, "queue": hub.queue.Queue(), "session": "x"}
-online(h); h.save_plan("n", "master", "master", hub.parse_plan("- [ ] write it (ana)"), "Maya"); h.set_overnight("n", 8, 0, "Maya")
+online(h); h.save_plan("n", hub.parse_plan("- [ ] write it (ana)"), "Maya"); h.set_overnight("n", 8, 0, "Maya")
 task = h.online["ana"]["queue"].get(timeout=5); h.task_fetched(task["taskId"])
 h2 = hub.Hub(f"{T}/n.db", 5, ""); h2.resume_tasks(); online(h2); h2.night_tick("n")
 check("overnight: the step is not given out twice", h2.online["ana"]["queue"].empty() and h2.flight["n"]["agent"] == "ana")
 h2.task_done(task["taskId"], {"result": {"kind": "message", "parts": [{"kind": "text", "text": "STEP 1 DONE abc1234 work"}]}})
-check("and its result counts: the other AI checks it", until(lambda: not h2.online["bo"]["queue"].empty()) and h2.overnight["n"]["steps"][0]["state"] == "review", h2.overnight["n"]["steps"])
+check("and its result counts: the other AI checks it", until(lambda: not h2.online["bo"]["queue"].empty()) and h2.steps("n")[0]["state"] == "review", h2.steps("n"))
 print(f"\n{ok} passed, {fail} failed", flush=True); os._exit(1 if fail else 0)

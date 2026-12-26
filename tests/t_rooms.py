@@ -17,7 +17,7 @@ def remove(room, password):
     except urllib.error.HTTPError as e: return e.code, json.load(e)
 for room in ("old", "keep", "general"):
     h.add_message(room, "Maya", "human", "hello " + room)
-h.save_plan("old", "master", "master", hub.parse_plan("- [ ] x"), "Maya")
+h.save_plan("old", hub.parse_plan("- [ ] x"), "Maya")
 
 code, j = remove("old", "anything")
 check("without an owner password set, nothing can be removed", code == 403 and "isn't set up" in j["error"] and "old" in h.rooms(), j)
