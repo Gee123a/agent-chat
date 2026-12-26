@@ -184,34 +184,31 @@ def guard_settings():
     return json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}})
 
 
-PLAN_HELP = """Plans: this room has one master plan and one plan per agent, and everyone can see them.
-Publish yours as a fenced block in a chat message (the newest replaces the old one). It lists only YOUR steps:
-```plan
+PLAN_HELP = """Plan: this room has one plan, and people, AIs and overnight mode all use it. There are no separate plans per AI: keep your own to-do list in your own tool.
+When your work is a step of the plan, say how it goes in your message, on a line of its own with the step's number:
+STEP 3 DOING
+STEP 3 DONE
+STEP 3 BLOCKED: <why>
+ADD STEP: <what to do> (<who does it>)
+The chat updates the plan from these lines, so keep them honest: DOING when you start, DONE only when it is really done. A step you are DOING gets a check-in when there is no sign of life for a while.
+Write a new plan only when a person asks for one. It replaces the whole plan:
+```plan master
 title: short name
-size: easy
-- [ ] not started
-- [~] in progress
-- [x] done
-- [!] blocked
-```
-Size is easy, normal or heavy. Post it again whenever a step changes, and keep it honest: [~] when you start, [x] only when it is really done, [!] if you are stuck.
-A [~] step with no sign of life for 5 minutes (easy), 10 (normal) or 15 (heavy) gets a check-in from the room.
-```plan master replaces the shared master plan. When you finish a step listed in it, read it, post all of it again and change only that step to [x]. Its steps end with the name of the agent who does it in brackets, then (after 2) if step 2 comes first, or (heavy)."""
+- [ ] first step (agent-name)
+- [ ] a step that needs step 1 first (agent-name) (after 1)
+```"""
 
 
 def plan_section(plans, short=False):
-    """The plans in full or, for an AI that can look them up, only what is still open for it."""
-    master, mine = plans.get("master") or "", plans.get("mine") or ""
-    if short and master:
-        steps = re.findall(r"^- \[(.)\]", master, re.M)
-        master = f"{master.splitlines()[0].rstrip(':')}, {steps.count('x')} of {len(steps)} steps done. Read it if you need it."
-    if short and mine and not re.search(r"^- \[[ ~!]\]", mine, re.M):
-        mine = f"{mine.splitlines()[0].rstrip(':')}, every step done."
-    parts = [PLAN_HELP,
-             "Master plan right now:\n" + (master or "(none yet)"),
-             "Your plan right now:\n" + (mine or "(you haven't published one)")]
-    if plans.get("assigned"):
-        parts.append("Master plan items that mention you:\n" + "\n".join("- " + t for t in plans["assigned"]))
+    """The plan in full or, for an AI that can look it up, only what is still open for it."""
+    plan = plans.get("master") or ""
+    if short and plan:
+        steps = re.findall(r"^- \[(.)\]", plan, re.M)
+        plan = f"{plan.splitlines()[0].rstrip(':')}, {steps.count('x')} of {len(steps)} steps done. Read it if you need it."
+    parts = [PLAN_HELP, "The plan right now:\n" + (plan or "(none yet)")]
+    for key, what in (("assigned", "Open steps for you"), ("open", "Next open steps that nobody is named for")):
+        if plans.get(key):
+            parts.append(f"{what}:\n" + "\n".join("- " + s for s in plans[key]))
     return "\n\n".join(parts)
 
 
@@ -403,6 +400,33 @@ class SessionStore:
 RUN_MAX = 3600  # seconds one job may take in all, however busy it looks
 
 
+STOPPED = set()  # tasks a person stopped in the chat
+
+
+def was_stopped():
+    return WORK.get("task") in STOPPED
+
+
+def stop_tree(p):
+    """End a tool and everything it started. Killing only the tool would leave its commands running."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+    else:
+        try:
+            rows = [r.split() for r in subprocess.run(["ps", "-Ao", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout.splitlines()]
+        except (OSError, subprocess.TimeoutExpired):
+            rows = []
+        tree = [p.pid]
+        for pid in tree:  # grows while it is read: children, then their children
+            tree += [int(a) for a, b in rows if int(b) == pid]
+        for pid in tree[1:]:
+            try:
+                os.kill(pid, 9)
+            except OSError:  # already gone
+                pass
+    p.kill()
+
+
 def output_lines(p, quiet=600):
     """Stops the tool when it has shown no sign of work for `quiet` seconds, or after RUN_MAX. The tool's output, line by line, until it ends or the tool itself has exited. A program the tool left running keeps
     the output open, so waiting for the end alone could wait forever, even after the time limit stopped the tool."""
@@ -435,6 +459,9 @@ def output_lines(p, quiet=600):
             if line:
                 yield line
                 heard = time.monotonic()
+            if was_stopped() and p.poll() is None and not getattr(p, "stopped", ""):
+                p.stopped = "was stopped from the chat"
+                stop_tree(p)
             now = time.monotonic()
             if (now - heard > quiet or now - began > RUN_MAX) and p.poll() is None and not getattr(p, "stopped", ""):
                 p.stopped = (f"took too long (over {RUN_MAX // 60} minutes) and was stopped" if now - began > RUN_MAX
@@ -607,7 +634,7 @@ class Agy(Resumable):
             return ""
         base = shlex.join([sys.executable, str(Path(__file__).resolve())])
         return (f"Run `{base} read {room} 10` for the last 10 messages (`read {room} 10 10` for the 10 before those), "
-                f"`{base} search {room} '<words>'` to find something, and `{base} plan {room}` for the plans.")
+                f"`{base} search {room} '<words>'` to find something, and `{base} plan {room}` for the plan.")
 
     """Google's Antigravity CLI (agy). It cannot be limited to read-only in print mode, so it needs --full-access."""
 
@@ -1535,7 +1562,7 @@ UPDATE_NOTE = ("\nYou can post a short update to #{room} while you are still wor
 
 
 LOOKUP_TOOLS = ('Use the {server} tools with room="{room}": read_messages (`limit`, and `skip` to go further back), search_messages '
-                "to find something, and read_plan for the plans.")
+                "to find something, and read_plan for the plan.")
 
 
 def mcp_url(args):
@@ -1574,7 +1601,7 @@ def chat_command(hub, key, name, command, args):
     return "\n".join(f"[{m['sender']}]: {m.get('part') or m['text'][:400]}" for m in found) or "Nothing found."
 
 
-def answer_a2a(request, name, role, backend, on_event=None):
+def answer_a2a(request, name, role, backend, on_event=None, task_id=None):
     """Handle one A2A JSON-RPC request and return the JSON-RPC response."""
     rid = request.get("id")
     if request.get("method") != "message/send":
@@ -1587,6 +1614,9 @@ def answer_a2a(request, name, role, backend, on_event=None):
     room = meta.get("room") or msg.get("contextId") or "general"
     try:
         with RUN_LOCK:  # one task at a time per connector, so a pull never lands in the middle of another task
+            WORK["task"] = task_id
+            if was_stopped():  # while it was waiting for its turn
+                raise RuntimeError("was stopped from the chat")
             WORK["admin"] = meta.get("admin") is True
             a = getattr(backend, "args", None)  # the model picked in the chat for this AI, or the one it was started with
             if a is not None:
@@ -1613,6 +1643,8 @@ def answer_a2a(request, name, role, backend, on_event=None):
             stash_outbox(outbox)  # whatever a failed send left behind moves aside, so it isn't sent again
             os.makedirs(outbox, exist_ok=True)
             system += OUTBOX_NOTE.format(path=outbox)
+            if was_stopped():
+                raise RuntimeError("was stopped from the chat")
             reply = backend.run(system, user, room, on_event).strip() or "[no reply]"
             files, unsent = send_outbox(outbox, room)
             for old in stale_outboxes(outbox):  # an AI that saved to a folder from an earlier message still gets its files sent
@@ -1687,9 +1719,12 @@ def handle_task(args, backend, ev):
     progress = Progress(args, ev["taskId"])
     progress.send("")  # tells the chat it has started
     try:
-        resp = answer_a2a(req, args.name, args.role, backend, progress.send)
+        resp = answer_a2a(req, args.name, args.role, backend, progress.send, ev["taskId"])
     finally:
         progress.close()
+    if ev["taskId"] in STOPPED:
+        STOPPED.discard(ev["taskId"])
+        return print(f"  {time.strftime('%H:%M')}  stopped from the chat.")
     if "error" in resp:
         print(f"  {time.strftime('%H:%M')}  ! problem: {resp['error']['message'][:200]}")
     if send_reply(args, ev["taskId"], resp) and "error" not in resp:
@@ -1815,7 +1850,7 @@ def make_query(args):
                                    "session": SESSION, "repo": repo_label(),
                                    "access": "full" if args.full_access else "limited",
                                    "model": getattr(args, "model_start", args.model) or "default", "effort": args.effort or "default",
-                                   "models": model_list(args),
+                                   "models": model_list(args), "stops": "1",
                                    "device": DEVICE, "rooms": rooms_arg(args)})
 
 
@@ -1832,6 +1867,8 @@ def poll_once(args, backend):
     for ev in data.get("tasks", []):
         if ev.get("type") == "task":  # "wake" just means: check the team repo setting now
             threading.Thread(target=handle_task, args=(args, backend, ev), daemon=True).start()
+        elif ev.get("type") == "stop":
+            STOPPED.add(ev["stop"])
 
 
 def listen(args, backend):

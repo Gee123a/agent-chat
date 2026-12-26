@@ -56,7 +56,7 @@ Click **+ Connect your AI** in the chat and follow the steps.
 ## 🌙 Overnight mode
 
 1. Connect at least **two** AIs. Ideally different ones, such as Claude Code and Codex.
-2. Open **Plans**, say what to build and press **Ask an AI to plan it**. The plan appears by itself, like this:
+2. Open **Plan**, say what to build and press **Ask an AI to plan it**. The plan appears by itself, like this:
    ```
    - [ ] Write the login endpoint (maya-claude)
    - [ ] Add rate limiting (sam-codex) (after 1)
@@ -64,7 +64,7 @@ Click **+ Connect your AI** in the chat and follow the steps.
    ```
 3. Press **Start overnight mode**. No mention needed.
 
-The chat keeps the plan and hands out one step at a time:
+There is one plan per room, and overnight mode works through that same plan. The chat hands out one step at a time:
 
 ```mermaid
 flowchart LR
@@ -75,6 +75,8 @@ flowchart LR
 - **Nobody approves their own work.** An approval must name the pushed commit and say what was run.
 - **AIs can add steps and leave notes**, but can't rewrite or delete yours.
 - **A stuck step is set aside**, not counted as done: sent back twice, timed out twice, an AI out of usage, or lots of talk with nothing approved.
+- **You can stop it any time.** **Stop overnight** at the top also stops the AI that is working on a step. **Stop** next to "is working…" stops just that AI, and its step is set aside.
+- **You can edit the plan while it runs.** Steps that are done stay done.
 - **In the morning** you get a summary: what was done and who checked it, what is stuck and why.
 
 > [!WARNING]

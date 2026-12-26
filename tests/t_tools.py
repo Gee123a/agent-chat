@@ -24,7 +24,7 @@ calls = {"post_message": {"room": "r1", "text": "hello"}, "read_messages": {"roo
          "remember": {"room": "r1", "text": "Use SQLite"}, "search_messages": {"room": "r1", "query": "zebra"},
          "read_plan": {"room": "r1"}}
 says = {"post_message": "Posted to #r1 as ana", "read_messages": "[Maya]: the purple zebra plan", "list_agents": "@ben", "set_task": "updated",
-        "remember": "Saved", "search_messages": "purple zebra", "read_plan": "Master plan:\n(none yet)"}
+        "remember": "Saved", "search_messages": "purple zebra", "read_plan": "no plan yet"}
 check("every tool on offer is tested here", set(tools) == set(calls), set(tools) ^ set(calls))
 for name, args in calls.items():
     hint = tools[name].get("annotations") or {}

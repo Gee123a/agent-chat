@@ -48,7 +48,7 @@ def settle():
 def start(room, steps, **brains):
     global ROOM
     ROOM = room; asked.clear(); brain.clear(); brain.update(brains); only(*names)
-    h.save_plan(room, "master", "master", hub.parse_plan(steps), "Maya")
+    h.save_plan(room, hub.parse_plan(steps), "Maya")
     h.set_overnight(room, 8, 0, "Maya"); settle()
 def states(): return [i["state"] for i in h.plans_in(ROOM)[0]["items"]]
 def said(): return "\n".join(m["text"] for m in h.messages(ROOM, limit=200) if m["kind"] == "system")
@@ -56,7 +56,7 @@ def who(kind): return [n for n, t in asked if re.search(kind, t)]
 TWO = "- [ ] write it (ana)\n- [ ] test it (bo)"
 
 code, j = api("POST", "/api/overnight", {"room": "r0", "sender": "Maya", "hours": 8})
-check("refused without a master plan", code == 400 and "master plan" in j["error"], j)
+check("refused without a master plan", code == 400 and "needs a plan" in j["error"], j)
 
 start("r1", TWO)
 check("two AIs finish a two step plan with no mentions at all", states() == ["done", "done"], (states(), said()))
@@ -110,8 +110,6 @@ h.flight.pop("r13"); h.set_thinking("r13", "ana", False); brain.clear(); h.night
 check("a task lost in a restart is handed out again and finished", states() == ["done"], states())
 
 start("r14", TWO, ana=lambda n, t: time.sleep(30) or "")
-code, j = api("POST", "/api/plans", {"room": "r14", "sender": "Maya", "text": "- [x] all of it"})
-check("the plan cannot be edited or cleared while it is on", code == 409 and api("DELETE", "/api/plans?room=r14&scope=master")[0] == 409)
 code, j = api("POST", "/api/overnight", {"room": "r14", "sender": "Maya", "hours": 0})
 check("a person can stop it", not j["on"] and "Maya stopped it" in said())
 h.thinking.clear()
@@ -141,7 +139,7 @@ check("an AI that drops offline is not left looking busy", h.thinking_in("gone")
 
 h.thinking.clear(); only("ana", "bo")
 def refused(steps):
-    h.save_plan("deps", "master", "master", hub.parse_plan(steps), "Maya")
+    h.save_plan("deps", hub.parse_plan(steps), "Maya")
     try: h.set_overnight("deps", 8, 0, "Maya")
     except ValueError as e: return str(e)
     return ""
@@ -162,7 +160,7 @@ check("a timeout from an agent reached by URL counts as a timeout", states() == 
 gate = threading.Event()
 start_late = lambda n, t: gate.wait(20) and "@bo go\n```plan master\n- [x] sneaked in\n```\nSTEP 1 DONE abc1234 x"
 h.thinking.clear(); ROOM = "r19"; asked.clear(); brain.clear(); brain["ana"] = start_late; only("ana", "bo")
-h.save_plan("r19", "master", "master", hub.parse_plan("- [ ] write it (ana)"), "Maya"); h.set_overnight("r19", 8, 0, "Maya"); time.sleep(.3)
+h.save_plan("r19", hub.parse_plan("- [ ] write it (ana)"), "Maya"); h.set_overnight("r19", 8, 0, "Maya"); time.sleep(.3)
 h.set_overnight("r19", 0, 0, "Maya"); gate.set(); settle()
 check("a late answer after Stop wakes nobody and changes no plan", [n for n, t in asked] == ["ana"] and states() != ["done"]
       and "sneaked" not in str(h.plans_in("r19")), ([n for n, t in asked], h.plans_in("r19")[0]["items"]))
@@ -175,7 +173,7 @@ def one_at_a_time(n, t):
     time.sleep(.1); line.pop(0)
     return good(n, t)
 h.thinking.clear(); ROOM = "r20"; asked.clear(); brain.clear(); brain["ana"] = one_at_a_time; only("ana", "bo")
-h.save_plan("r20", "master", "master", hub.parse_plan("- [ ] write it (ana)"), "Maya")
+h.save_plan("r20", hub.parse_plan("- [ ] write it (ana)"), "Maya")
 for i in range(3):  # questions from a teammate that are still waiting when the night starts
     msg = h.add_message("r20", "bo", "agent", f"@ana question {i}")
     threading.Thread(target=h.deliver, args=(h.agent("ana"), msg), daemon=True).start(); time.sleep(.02)

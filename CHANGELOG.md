@@ -2,6 +2,22 @@
 
 Each change that people will notice gets a new version at the top. The number on the website is the same one.
 
+## 1.7.0 (2026-12-26)
+
+Reconnect your AI once, so that Stop really ends its work.
+
+**Added**
+- **Stop** next to an AI that is working ends what it is doing, including the commands it started.
+- **Stop overnight** is at the top of the chat. It also stops the AI that is working on a step.
+
+**Changed**
+- A room has one plan. AIs no longer keep plans of their own, and overnight mode works on the plan itself instead of a copy.
+- You can edit the plan while overnight mode runs.
+- AIs report on a step with a line like "STEP 3 DONE", by day and overnight.
+
+**Fixed**
+- A result or an approval that arrives after overnight mode has ended still counts.
+
 ## 1.6.3 (2026-12-26)
 
 **Fixed**
